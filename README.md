@@ -25,7 +25,9 @@ you save.
 `init --template fullstack` writes a Go API with the page embedded in its
 binary instead (see [below](#a-go-server-with-the-frontend-inside)); develop
 it with `go tool gofront dev --go . --proxy /api`. `init --template wails`
-writes a desktop app (see [below](#desktop-apps-with-wails)).
+writes a desktop app (see [below](#desktop-apps-with-wails)), and
+`init --template workers` a page with a Go API on Cloudflare Workers (see
+[below](#cloudflare-workers)).
 
 While this repository is private, Go needs `GOPRIVATE=github.com/eukarya-inc/*`
 (and git access to the repository) to fetch it.
@@ -46,8 +48,8 @@ as they are, and the output goes to `dist/`.
 
 | Command | What it does |
 | --- | --- |
-| `gofront init [--template react\|fullstack\|wails] [--module path] [--no-install] [dir]` | Write a new project into `dir` (default: the current directory), add gofront to its `go.mod` and install packages. `fullstack` adds a Go server that embeds the page, with an API test, an end-to-end test and a Dockerfile. `wails` writes a Wails desktop app with the page in `frontend/`. An existing `README.md` or `.gitignore` is kept; any other file in the way stops it |
-| `gofront dev [--port 5173] [--strict-port] [--host localhost] [--base /] [--proxy /api=:8080]... [--go pkg]` | Serve the app from memory, rebuilding on change and reloading open pages. Build errors show over the page; unknown paths without an extension get the app, for client-side routing. `--proxy` forwards a path and everything below it, unchanged and with the same `Host`, to another server such as your Go API. `--go .` builds and runs that Go server itself, with `$PORT` set, and rebuilds and restarts it when its Go files change; a `--proxy /api` without a target goes to it. Under `wails3 dev`, the port comes from `WAILS_VITE_PORT` |
+| `gofront init [--template react\|fullstack\|wails\|workers] [--module path] [--no-install] [dir]` | Write a new project into `dir` (default: the current directory), add gofront to its `go.mod` and install packages. `fullstack` adds a Go server that embeds the page, with an API test, an end-to-end test and a Dockerfile. `wails` writes a Wails desktop app with the page in `frontend/`. `workers` adds a Go Worker for Cloudflare and `wrangler.jsonc`. An existing `README.md` or `.gitignore` is kept; any other file in the way stops it |
+| `gofront dev [--port 5173] [--strict-port] [--host localhost] [--base /] [--proxy /api=:8080]... [--go pkg \| --worker pkg]` | Serve the app from memory, rebuilding on change and reloading open pages. Build errors show over the page; unknown paths without an extension get the app, for client-side routing. `--proxy` forwards a path and everything below it, unchanged and with the same `Host`, to another server such as your Go API. `--go .` builds and runs that Go server itself, with `$PORT` set, and rebuilds and restarts it when its Go files change; a `--proxy /api` without a target goes to it. `--worker .` does the same with a [Cloudflare Worker](#cloudflare-workers) in workerd. Under `wails3 dev`, the port comes from `WAILS_VITE_PORT` |
 | `gofront add [-D \| -O] [-E] <pkg>[@<range or tag>]...` | Add packages to `package.json`, update the lock, install |
 | `gofront remove <pkg>...` | Remove packages from `package.json` (`peerDependencies` included), the lock and `node_modules/` |
 | `gofront update [--latest] [pkg...]` | Move the named packages (all without names) to the newest versions their ranges allow. `--latest` goes beyond the range and saves `^<latest>` in `package.json` (`peerDependencies` keep their ranges) |
@@ -56,6 +58,7 @@ as they are, and the output goes to `dist/`.
 | `gofront check [tsc args]` | Type-check with TypeScript 7 (`typescript@7` or later in devDependencies) |
 | `gofront lint [biome args]` | Run `biome check`: lint rules, formatting and import order, without writing. `--write` applies safe fixes |
 | `gofront fmt [biome args]` | Format and sort imports in place (`biome check --write --linter-enabled=false`) |
+| `gofront deploy [--worker pkg] [--dry-run]` | Build the page and the Go Worker and deploy both to [Cloudflare Workers](#cloudflare-workers) |
 | `gofront test [-t regexp] [--timeout 5m] [file filters]` | Run the [unit tests](#unit-tests) in headless Chrome; arguments pick the files whose paths contain them, and `-t` the tests whose names match. Go tests, [end-to-end tests](#end-to-end-tests) among them, run with `go test` |
 
 Every command takes `-C <dir>` to run in another directory (for `init`, the
@@ -146,6 +149,40 @@ CGO_ENABLED=0 go tool wails3 build -targets darwin/arm64,windows/amd64,linux/amd
   `go tool gofront build -C frontend --target web`, then `go test -tags purego ./...`.
 - With `CGO_ENABLED=0`, Wails builds macOS and Linux apps with its experimental `purego`
   backend, so no C compiler is needed. Linux still needs GTK 4 and WebKitGTK 6 to run the app.
+
+## Cloudflare Workers
+
+A Go API can run on Cloudflare Workers, written with
+[workers-go](https://github.com/syumai/workers-go), with the page as its static
+assets. `init --template workers` sets this up; neither Node.js nor Wrangler
+is needed.
+
+```sh
+go tool gofront dev --worker .   # page on localhost:5173; the Worker in workerd
+go tool gofront deploy           # with CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID set
+```
+
+- The configuration is Wrangler's `wrangler.jsonc` (or `wrangler.json`), of which gofront
+  reads `name`, `compatibility_date`, `compatibility_flags`, `vars`, `assets`, `workers_dev`,
+  `kv_namespaces`, `d1_databases` and `r2_buckets`, and names the keys it ignores. A project
+  can move to Wrangler later. `deploy` refuses keys it would drop from the deployed Worker,
+  such as Durable Objects, service bindings, `routes` or `env`: deploy those with Wrangler.
+- The Worker is built like workers-go's own template does: `go run` of the project's
+  `workers-assets-gen` writes the JavaScript glue, and `GOOS=js GOARCH=wasm go build` the Wasm.
+- `dev --worker .` runs it in workerd, Cloudflare's runtime, as npm ships it (`workerd` in
+  devDependencies). The paths of `assets.run_worker_first` (such as `"/api/*"`) go to the
+  Worker and the rest to the page, as in production. `vars` and `.dev.vars` become its
+  environment. A Go file, `wrangler.jsonc` or `.dev.vars` change rebuilds and restarts it
+  (a change of `run_worker_first` needs dev to start again).
+  workerd alone has no KV, D1 or R2 (Wrangler's Miniflare adds them), so a Worker that uses
+  them fails in dev where it does.
+- `deploy` builds the page into `assets.directory`, uploads the files Cloudflare lacks (by
+  their hashes), then the Worker with its bindings, keeps secrets set in the dashboard, and
+  publishes it at `workers.dev`; `workers_dev: false` takes it off there. `_headers`,
+  `_redirects` and `.assetsignore` are not applied yet, so deploy stops at them. `--dry-run`
+  builds without uploading and prints the Worker's size: Workers Free takes 3 MiB gzipped.
+- Outside Wasm, workers-go's `Serve` is a plain HTTP server on `$PORT`, so `go test` tests
+  the handler natively.
 
 ## End-to-end tests
 
@@ -299,5 +336,7 @@ Known differences from npm, which leave a valid tree but possibly another layout
 - [`examples/fullstack`](examples/fullstack) is a todo app: a Go JSON API and a React page in one
   binary and an 8 MB distroless container image. [CI](.github/workflows/ci.yml) tests it in
   headless Chrome and builds the image, also without Node.js.
+- [`examples/edge`](examples/edge) is the Cloudflare Workers app of `init --template workers`.
+  CI runs it in workerd through `gofront dev` and builds it for deployment, without Node.js.
 - [`examples/desktop`](examples/desktop) is the Wails desktop app of `init --template wails`.
   CI builds it for Linux, Windows and macOS without Node.js or a C compiler.

@@ -33,6 +33,10 @@ type Tool struct {
 var (
 	TypeScript = Tool{Name: "TypeScript", Package: "typescript", MinMajor: 7, Binaries: []string{"lib/tsc", "lib/tsc.exe"}}
 	Biome      = Tool{Name: "Biome", Package: "@biomejs/biome", MinMajor: 1, Binaries: []string{"biome", "biome.exe"}}
+	// Workerd is Cloudflare's Workers runtime, which runs a Worker locally.
+	// Its Linux builds need glibc; on musl (Alpine) the binary fails to
+	// start, as it does under npm, whose packages do not declare libc.
+	Workerd = Tool{Name: "workerd", Package: "workerd", MinMajor: 1, Binaries: []string{"bin/workerd", "bin/workerd.exe"}}
 )
 
 // ErrNotAdded means the project's package.json does not list the tool.

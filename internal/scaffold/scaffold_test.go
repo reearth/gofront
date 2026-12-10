@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/eukarya-inc/gofront/internal/workers"
 )
 
 func TestWrite(t *testing.T) {
@@ -93,6 +95,35 @@ func TestWriteFullstack(t *testing.T) {
 	}
 	if !HasGo("fullstack") || HasGo("react") {
 		t.Error("HasGo")
+	}
+}
+
+func TestWriteWorkers(t *testing.T) {
+	dir := t.TempDir()
+	files, _, err := Write(dir, "workers", Vars{Name: "My App", Binary: "myapp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"main.go", "main_other.go", "api.go", "api_test.go", "wrangler.jsonc", "src/main.tsx"} {
+		if !slices.Contains(files, want) {
+			t.Errorf("%s not written (files: %v)", want, files)
+		}
+	}
+	c, err := workers.LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Name != "my-app" || len(c.Ignored) > 0 || c.Assets == nil || c.Assets.Directory != "./dist" {
+		t.Errorf("wrangler.jsonc = %+v", c)
+	}
+	if p, all, err := c.Assets.WorkerFirst(); err != nil || all || !slices.Equal(p, []string{"/api/*"}) {
+		t.Errorf("run_worker_first = %q, %v, %v", p, all, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "package.json")); !strings.Contains(string(b), `"workerd"`) {
+		t.Error("package.json lacks workerd")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".gitignore")); !strings.Contains(string(b), ".dev.vars") {
+		t.Errorf(".gitignore:\n%s", b)
 	}
 }
 

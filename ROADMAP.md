@@ -455,13 +455,51 @@ Chrome で動かし、失敗したテストを名前とメッセージで示す�
   （`wailsTypedEvents` がランタイムに足すイベントの型）は、モックではなく本物のランタイムを読む。
   ファクトリーなしでは、関数、クラスのメソッド、プレーンなオブジェクトの関数を `vi.fn()` にした自動モックにする。
 
+### Phase 8: Cloudflare Workers（Go のエッジ）
+
+Go で書いた Worker（[workers-go](https://github.com/syumai/workers-go)）と、gofront で作るフロントエンドを、
+Node.js なしに Cloudflare Workers で動かす。workers-go のテンプレートは、ビルドとローカル実行とデプロイを
+Wrangler（Node.js）に任せている。gofront はそれぞれを次のように置き換える。
+
+| 工程 | Wrangler | gofront |
+| --- | --- | --- |
+| ビルド | `workers-assets-gen` + `GOOS=js GOARCH=wasm go build`、esbuild でまとめる | 同じ 2 つを gofront が実行する。まとめずにモジュールのまま使う |
+| ローカル実行 | Node.js の Wrangler（Miniflare）が workerd を動かす | npm の `workerd` のネイティブバイナリ（5 プラットフォーム）を直接起動する |
+| デプロイ | `wrangler deploy` | Cloudflare の API を Go から呼ぶ |
+
+- 設定は `wrangler.jsonc` の一部を読む（`name`、`compatibility_date`、`compatibility_flags`、`vars`、`assets`、
+  `workers_dev`、`kv_namespaces`、`d1_databases`、`r2_buckets`）。後から Wrangler に移れるように、形式は合わせる。
+- グルー（`worker.mjs`、`runtime.mjs`、`wasm_exec.js`）は、プロジェクトが使う workers-go の
+  `cmd/workers-assets-gen` を `go run` で動かして作る。`wasm_exec.js` は Go 本体のものに workers-go が手を入れた
+  ものなので、workers-go のバージョンに合わせる。
+- `dev --worker .`: `--go` と同じ仕組み（ビルド、起動、変更で再起動、プロキシ）で、Go の代わりに Wasm を
+  ビルドし、workerd を起動する。workerd の設定（capnp のテキスト）は gofront が書く。`vars` と `.dev.vars` を
+  環境変数として渡す。`assets.run_worker_first` のパスは workerd に、それ以外はフロントエンドに回す。
+  本番で静的アセットが先に答えるのと同じ並びになる。KV、D1、R2 は Miniflare が実装しているもので、workerd
+  単体にはないので、dev では使えない（`dev --go .` のネイティブ実行と同じく、テストでは差し替える）。
+- `deploy`: フロントエンドをビルドし、静的アセットを直接アップロードの API（BLAKE3 のハッシュによる
+  マニフェスト、バケットごとのアップロード）で送ってから、Worker のモジュールと Wasm を multipart で送り、
+  workers.dev を有効にする。認証は `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID`。
+- `init --template workers`: React のフロントエンドと、`/api/` を答える Go の Worker。
+
+**完了条件**: `init --template workers` で作ったプロジェクトで、Node.js なしに `dev --worker .` で画面と
+API が動き、`deploy` で workers.dev に公開できる。
+
+**状態**: 実装済み。`dev --worker .` で画面と API が動くこと、`deploy --dry-run` までは確かめた
+（Worker の Wasm は 5.6 MiB、gzip で 1.6 MiB）。`deploy` は Cloudflare の API を模したテストサーバーで
+確かめただけで、実際のアカウントへの公開はまだ。`examples/edge` を CI で workerd まで動かす。
+- dev の `assets.run_worker_first` は `"/api/*"` のようなパスだけを受け付ける。`true` や `"/*"` は、Worker が
+  アセットのバインディングでページを返す形になり、dev にはそのバインディングがないので断る。
+- `deploy` のアップロードは Worker の設定を置き換えるので、gofront が送らないキー（Durable Objects、
+  サービスバインディング、`routes`、`env` など）があれば、本番から消さないように止める。`_headers`、
+  `_redirects`、`.assetsignore` もまだ適用しないので止める。
+
 ### 後続フェーズ（IDEA の範囲）
 
 Phase 7 までの CLI 体系の上に追加する。
 
 | 対象 | 技術 | 補足 |
 | --- | --- | --- |
-| エッジ | workers-go | デプロイ（Wrangler）の Node.js 依存は別課題 |
 | プラグイン | wazero | |
 | ローカル AI | ONNX Runtime / Python Sidecar | |
 | モバイル | Wails v3 Mobile | 追加 SDK が必要 |

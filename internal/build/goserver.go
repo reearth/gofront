@@ -19,6 +19,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/eukarya-inc/gofront/internal/workers"
 )
 
 // GoServer is a Go program that the dev server builds, runs and restarts
@@ -38,6 +40,22 @@ type GoServer struct {
 	// Stdout and Stderr receive the program's output and go build's
 	// errors; nil discards them.
 	Stdout, Stderr io.Writer
+	// Worker, when set, makes the program a Cloudflare Worker: it is built
+	// for js/wasm with its glue and run in workerd instead.
+	Worker *Worker
+}
+
+// Worker runs a GoServer as a Cloudflare Worker (workers-go) in workerd.
+type Worker struct {
+	// Workerd is the path of the workerd binary.
+	Workerd string
+	// Config returns workerd's configuration for the modules built in
+	// modulesDir, listening on addr. It is called on each build, so that
+	// edits to the files of Watch count.
+	Config func(modulesDir, addr string) (string, error)
+	// Watch are more files whose changes rebuild the Worker, such as
+	// wrangler.jsonc and .dev.vars.
+	Watch []string
 }
 
 // goRunner builds and runs a GoServer, watching the Go files of the
@@ -113,7 +131,7 @@ func (g *goRunner) run(ctx context.Context) {
 	defer g.firstDone()
 	tmp, err := os.MkdirTemp("", "gofront-dev-go-")
 	if err != nil {
-		g.onBuilt(fmt.Sprintf("go server: %v", err))
+		g.onBuilt(fmt.Sprintf("%s: %v", g.what(), err))
 		return
 	}
 	defer os.RemoveAll(tmp) // the binaries of this run only
@@ -129,22 +147,33 @@ func (g *goRunner) run(ctx context.Context) {
 		// so that a build never writes over the binary that runs.
 		slot := 1 - running
 		bin := filepath.Join(tmp, "server"+strconv.Itoa(slot)+exeSuffix())
+		if g.opts.Worker != nil {
+			bin = filepath.Join(tmp, "worker"+strconv.Itoa(slot)) // a folder of modules
+		}
 		if msg := g.build(ctx, bin); ctx.Err() != nil {
 			return
 		} else if msg != "" {
-			g.logf("go build failed; fix it and save to try again")
+			if g.opts.Worker != nil {
+				g.logf("the worker's build failed; fix it and save to try again")
+			} else {
+				g.logf("go build failed; fix it and save to try again")
+			}
 			g.onBuilt(msg)
 		} else if err := g.restart(ctx, bin); ctx.Err() != nil {
 			return
 		} else if err != nil {
-			g.logf("go server: %v", err)
-			g.onBuilt(fmt.Sprintf("go server: %v", err))
+			g.logf("%s: %v", g.what(), err)
+			g.onBuilt(fmt.Sprintf("%s: %v", g.what(), err))
 		} else {
 			running = slot
 			if n == 0 {
-				g.logf("go server %s listening on 127.0.0.1:%d (PORT=%d)", g.opts.Package, g.port, g.port)
+				if g.opts.Worker != nil {
+					g.logf("worker %s running in workerd on 127.0.0.1:%d", g.opts.Package, g.port)
+				} else {
+					g.logf("go server %s listening on 127.0.0.1:%d (PORT=%d)", g.opts.Package, g.port, g.port)
+				}
 			} else {
-				g.logf("go server rebuilt and restarted in %s", time.Since(start).Round(time.Millisecond))
+				g.logf("%s rebuilt and restarted in %s", g.what(), time.Since(start).Round(time.Millisecond))
 			}
 			g.onBuilt("")
 		}
@@ -153,6 +182,14 @@ func (g *goRunner) run(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// what names the program in messages.
+func (g *goRunner) what() string {
+	if g.opts.Worker != nil {
+		return "worker"
+	}
+	return "go server"
 }
 
 func exeSuffix() string {
@@ -188,6 +225,9 @@ func (g *goRunner) waitChange(ctx context.Context, files []string, last string) 
 
 // build runs go build and returns its errors, "" when it succeeded.
 func (g *goRunner) build(ctx context.Context, bin string) string {
+	if w := g.opts.Worker; w != nil {
+		return g.buildWorker(ctx, w, bin)
+	}
 	cmd := exec.CommandContext(ctx, g.goBin, "build", "-o", bin, g.opts.Package)
 	cmd.Dir, cmd.Env = g.dir, g.env
 	out, err := cmd.CombinedOutput()
@@ -204,6 +244,29 @@ func (g *goRunner) build(ctx context.Context, bin string) string {
 	return "go build " + g.opts.Package + ":\n" + msg
 }
 
+// buildWorker builds the Worker's modules into dir, with workerd's
+// configuration beside them.
+func (g *goRunner) buildWorker(ctx context.Context, w *Worker, dir string) string {
+	fail := func(msg string) string {
+		if g.opts.Stderr != nil {
+			fmt.Fprintln(g.opts.Stderr, msg)
+		}
+		return msg
+	}
+	err := workers.Build(ctx, workers.BuildOptions{Dir: g.dir, Package: g.opts.Package, Out: dir, GoBin: g.goBin, Env: g.env})
+	if err != nil {
+		return fail("worker " + g.opts.Package + ": " + err.Error())
+	}
+	conf, err := w.Config(dir, net.JoinHostPort("127.0.0.1", strconv.Itoa(g.port)))
+	if err == nil {
+		err = os.WriteFile(filepath.Join(dir, "workerd.capnp"), []byte(conf), 0o644)
+	}
+	if err != nil {
+		return fail("worker: " + err.Error())
+	}
+	return ""
+}
+
 // restart stops the running program, starts bin and waits until it listens.
 // Requests to the program wait meanwhile.
 func (g *goRunner) restart(ctx context.Context, bin string) error {
@@ -211,6 +274,11 @@ func (g *goRunner) restart(ctx context.Context, bin string) error {
 	defer done()
 	g.stop()
 	cmd := exec.Command(bin)
+	if w := g.opts.Worker; w != nil {
+		// --verbose prints the Worker's uncaught errors; console output
+		// shows without it.
+		cmd = exec.Command(w.Workerd, "serve", filepath.Join(bin, "workerd.capnp"), "--verbose")
+	}
 	cmd.Dir = g.dir
 	cmd.Env = append(slices.Clip(g.env), "PORT="+strconv.Itoa(g.port))
 	if g.env == nil {
@@ -241,7 +309,7 @@ func (g *goRunner) restart(ctx context.Context, bin string) error {
 		case <-time.After(500 * time.Millisecond):
 		}
 		if p.listening.Load() && g.procIs(p) {
-			g.logf("go server exited (%v); save a Go file to start it again", exitText(p.err))
+			g.logf("%s exited (%v); save a Go file to start it again", g.what(), exitText(p.err))
 		}
 	}()
 	if err := g.waitListening(ctx, p); err != nil {
@@ -279,8 +347,16 @@ func (g *goRunner) waitListening(ctx context.Context, p *goProc) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-p.exited:
+			if g.opts.Worker != nil {
+				// workerd says why above: often a compatibility_date newer
+				// than the workerd of node_modules supports.
+				return fmt.Errorf("workerd exited (%v) before listening; see its message above (a compatibility_date newer than this workerd supports? then update workerd)", exitText(p.err))
+			}
 			return fmt.Errorf("%s exited (%v) before listening on $PORT", g.opts.Package, exitText(p.err))
 		case <-time.After(100 * time.Millisecond):
+		}
+		if time.Now().After(deadline) && g.opts.Worker != nil {
+			return fmt.Errorf("workerd does not listen on 127.0.0.1:%d after 30s", g.port)
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("%s does not listen on $PORT (%d) after 30s; it should take its address from $PORT", g.opts.Package, g.port)
@@ -310,7 +386,7 @@ func (g *goRunner) stop() {
 	select {
 	case <-p.exited:
 	case <-time.After(5 * time.Second):
-		g.logf("go server did not stop within 5s; killing it")
+		g.logf("%s did not stop within 5s; killing it", g.what())
 		p.cmd.Process.Kill()
 		<-p.exited
 	}
@@ -334,12 +410,22 @@ type listedPackage struct {
 func (g *goRunner) watched(ctx context.Context, prev []string) []string {
 	cmd := exec.CommandContext(ctx, g.goBin, "list", "-deps", "-json=Dir,GoFiles,CgoFiles,Module", g.opts.Package)
 	cmd.Dir, cmd.Env = g.dir, g.env
+	var extra []string
+	if w := g.opts.Worker; w != nil {
+		// The files of the js/wasm build.
+		env := g.env
+		if env == nil {
+			env = os.Environ()
+		}
+		cmd.Env = append(slices.Clip(env), "GOOS=js", "GOARCH=wasm")
+		extra = w.Watch
+	}
 	out, err := cmd.Output()
 	fallback := func() []string {
 		if prev != nil {
 			return prev
 		}
-		return []string{filepath.Join(g.dir, g.opts.Package), filepath.Join(g.dir, "go.mod")}
+		return append([]string{filepath.Join(g.dir, g.opts.Package), filepath.Join(g.dir, "go.mod")}, extra...)
 	}
 	if err != nil {
 		return fallback()
@@ -366,6 +452,7 @@ func (g *goRunner) watched(ctx context.Context, prev []string) []string {
 			files = append(files, m.GoMod, filepath.Join(filepath.Dir(m.GoMod), "go.sum"))
 		}
 	}
+	files = append(files, extra...)
 	slices.Sort(files)
 	return slices.Compact(files)
 }

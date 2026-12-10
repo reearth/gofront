@@ -55,6 +55,49 @@ jobs:
         working-directory: .
         run: docker build -f examples/fullstack/Dockerfile .
 
+  # examples/edge: a React page and a Go Worker on Cloudflare Workers, run in
+  # workerd and readied for deployment with Go as the only SDK.
+  edge:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/edge
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            examples/edge/go.sum
+      - name: Install, type-check, lint, test, run and build with Go only
+        run: |
+          # /usr/bin keeps the runner's Chrome and curl.
+          export PATH="$(go env GOROOT)/bin:/usr/bin:/bin"
+          if command -v node || command -v npm; then
+            echo "::error::Node.js is still on PATH; this build would not prove anything"
+            exit 1
+          fi
+          go tool gofront install --frozen
+          go tool gofront check
+          go tool gofront lint --reporter=github
+          go tool gofront test
+          go test ./...
+          GOOS=js GOARCH=wasm go vet ./...
+          # The Worker answers through gofront dev, in workerd. gofront runs
+          # as its own binary, so that the kill reaches it (and it stops
+          # workerd), and the first build may take a while.
+          go build -o "$RUNNER_TEMP/gofront" github.com/eukarya-inc/gofront/cmd/gofront
+          "$RUNNER_TEMP/gofront" dev --worker . --port 5173 --strict-port &
+          dev=$!
+          for i in $(seq 180); do
+            curl -sf http://localhost:5173/api/hello && break
+            sleep 1
+          done
+          curl -sf http://localhost:5173/api/hello | grep -q "Hello from Go"
+          kill "$dev"
+          go tool gofront deploy --dry-run
+
   # examples/desktop: a Wails desktop app whose frontend steps run gofront,
   # built for three platforms with Go as the only SDK: CGO_ENABLED=0 has Wails
   # use its purego backend, so the C compiler of the runner goes unused.

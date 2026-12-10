@@ -1,0 +1,18 @@
+{
+  // The Worker's name on Cloudflare: https://{{slug}}.<your subdomain>.workers.dev
+  "name": "{{slug}}",
+  "compatibility_date": "2026-12-01",
+  // Environment variables; secrets go in .dev.vars for gofront dev and in
+  // the dashboard for Cloudflare.
+  "vars": {
+    "GREETING": "Hello from Go on Cloudflare Workers"
+  },
+  // The page, which gofront deploy builds into dist/. Requests under /api/
+  // go to the Worker; Cloudflare serves the rest from the files, and the
+  // app's routes get index.html.
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  }
+}

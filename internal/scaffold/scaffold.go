@@ -30,7 +30,7 @@ var renames = map[string]string{"gitignore": ".gitignore"}
 
 // bases names the template a template adds its files to, replacing the
 // base's files of the same name.
-var bases = map[string]string{"fullstack": "react"}
+var bases = map[string]string{"fullstack": "react", "workers": "react"}
 
 // Info is what init does for a template besides writing its files.
 type Info struct {
@@ -50,6 +50,10 @@ type Info struct {
 var infos = map[string]Info{
 	"react":     {Next: []string{"go tool gofront dev"}},
 	"fullstack": {Next: []string{"go tool gofront dev --go . --proxy /api"}},
+	"workers": {
+		Get:  [][]string{{"get", "github.com/syumai/workers-go@latest"}},
+		Next: []string{"go tool gofront dev --worker ."},
+	},
 	"wails": {
 		Frontend: "frontend",
 		// wails3 comes from the module of the library, so the two stay at
