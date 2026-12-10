@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+
+	"github.com/eukarya-inc/gofront/internal/tools"
 )
 
 type command struct {
@@ -36,6 +38,9 @@ func init() {
 		{"add", "add npm packages to package.json and install them", runAdd},
 		{"install", "install the packages of package-lock.json (resolving it first if needed)", runInstall},
 		{"build", "bundle the app into dist/ for deployment", runBuild},
+		{"check", "type-check with TypeScript 7 (native tsc from node_modules)", runCheck},
+		{"lint", "check lint rules and formatting with Biome", runLint},
+		{"fmt", "format and sort imports with Biome", runFmt},
 		{"version", "print the gofront version", runVersion},
 	}
 }
@@ -68,11 +73,14 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		err := c.run(ctx, e, args[1:])
+		var exit *tools.ExitError
 		switch {
 		case err == nil:
 			return 0
 		case errors.Is(err, flag.ErrHelp):
 			return 0
+		case errors.As(err, &exit): // the tool has printed its own errors
+			return exit.Code
 		case errors.Is(err, errFlags): // the flag package has printed the problem
 			return 2
 		case errors.Is(err, errUsage):
@@ -98,7 +106,8 @@ func usage(w io.Writer) {
 		fmt.Fprintf(w, "  %-9s %s\n", c.name, c.summary)
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, `Run "gofront <command> -h" for the flags of a command.`)
+	fmt.Fprintln(w, `Run "gofront <command> -h" for the flags of a command. check, lint and fmt`)
+	fmt.Fprintln(w, `take only a leading -C dir and pass the other arguments to tsc or biome.`)
 }
 
 // newFlags returns a flag set with the -C flag every command accepts.

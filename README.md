@@ -6,8 +6,8 @@ gofront is one command for the frontend toolchain. It resolves npm dependencies
 and writes an npm-compatible `package-lock.json`, installs packages, and bundles
 the app with esbuild, all from Go. Node.js is not needed.
 
-> Status: early development (Phase 1 of the [roadmap](ROADMAP.md)).
-> `add`, `install` and `build` work; `check`, `lint`, `dev` and `init` are next.
+> Status: early development (Phase 2 of the [roadmap](ROADMAP.md) is done).
+> `add`, `install`, `build`, `check`, `lint` and `fmt` work; `dev` and `init` are next.
 
 ## Use it in a project
 
@@ -16,7 +16,9 @@ go mod init example.com/myapp          # if the project has no go.mod yet
 go get -tool github.com/eukarya-inc/gofront/cmd/gofront
 
 go tool gofront add react react-dom
-go tool gofront add -D typescript @types/react @types/react-dom
+go tool gofront add -D typescript @types/react @types/react-dom @biomejs/biome
+go tool gofront check
+go tool gofront lint
 go tool gofront build
 ```
 
@@ -31,8 +33,17 @@ as they are, and the output goes to `dist/`.
 | `gofront add [-D \| -O] [-E] <pkg>[@<range or tag>]...` | Add packages to `package.json`, update the lock, install |
 | `gofront install [--frozen]` | Install from `package-lock.json`, resolving it first if `package.json` changed. `--frozen` fails instead (for CI) |
 | `gofront build [--base /repo/] [--spa-fallback] [--outdir dist]` | Bundle into `dist/` with hashed file names |
+| `gofront check [tsc args]` | Type-check with TypeScript 7 (`typescript@7` or later in devDependencies) |
+| `gofront lint [biome args]` | Run `biome check`: lint rules, formatting and import order, without writing. `--write` applies safe fixes |
+| `gofront fmt [biome args]` | Format and sort imports in place (`biome check --write --linter-enabled=false`) |
 
-Every command takes `-C <dir>` to run in another directory.
+Every command takes `-C <dir>` to run in another directory. `check`, `lint` and
+`fmt` take it only as the first argument and pass the rest to the tool, exiting
+with the tool's exit code.
+
+`check`, `lint` and `fmt` run the native binaries that `typescript` and
+`@biomejs/biome` install into `node_modules/` for the current platform, not
+their JavaScript wrappers, so they also work without Node.js.
 
 ### What build provides to the app
 

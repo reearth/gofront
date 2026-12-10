@@ -1,6 +1,30 @@
 package cli
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
+
+func TestSplitDirFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args, rest []string
+		dir        string
+	}{
+		{nil, nil, "."},
+		{[]string{"--noEmit"}, []string{"--noEmit"}, "."},
+		{[]string{"-C", "app", "--write"}, []string{"--write"}, "app"},
+		{[]string{"--C=app"}, []string{}, "app"},
+		{[]string{"src", "-C", "app"}, []string{"src", "-C", "app"}, "."},
+	} {
+		dir, rest, err := splitDirFlag(tc.args)
+		if err != nil || dir != tc.dir || !slices.Equal(rest, tc.rest) {
+			t.Errorf("splitDirFlag(%q) = %q, %q, %v", tc.args, dir, rest, err)
+		}
+	}
+	if _, _, err := splitDirFlag([]string{"-C"}); err == nil {
+		t.Error("splitDirFlag(-C) should fail")
+	}
+}
 
 func TestSaveSpec(t *testing.T) {
 	for _, tc := range []struct {

@@ -35,7 +35,7 @@ IDEA の後半（Wails によるデスクトップ・モバイル、workers-go �
 | --- | --- | --- |
 | In-process | Go ライブラリとして gofront にリンクする | esbuild、npm 取得、開発サーバー |
 | npm ネイティブバイナリ | npm で配布されているプラットフォーム別のネイティブバイナリを、gofront の npm 取得で `node_modules/` に入れ、JS のラッパーを通さずに直接起動する | tsc（`typescript@7`）、Biome（`@biomejs/biome`） |
-| Go module 委譲 | gofront が pseudo-version まで固定したツールを `go install` で gofront のキャッシュにビルドし、そのバイナリを起動する | npm ネイティブバイナリが提供されていないプラットフォーム向けの予備 |
+| Go module 委譲 | gofront が pseudo-version まで固定したツールを `go install` で gofront のキャッシュにビルドし、そのバイナリを起動する | npm ネイティブバイナリが提供されていないプラットフォーム向けの予備（未実装）|
 | WASM 埋め込み | WASM を gofront に埋め込み、wazero で実行する | 将来の選択肢。真の単一バイナリにしたい場合 |
 
 tsc と Biome は npm ネイティブバイナリを主に使う。理由は次のとおり。
@@ -70,7 +70,7 @@ IDEA に書かれている前提から変わっている点がある。
   コマンド名は `tsgo` ではなく `tsc`。コードは `internal/` 配下なのでライブラリとしては import できない。
   Go モジュール用のタグは切られていないため、固定するのは pseudo-version になる。
   なお `packages/typescript-wasip1-wasm` に実験的な wasip1 ビルドがあり、WASM 埋め込みの候補になる。
-  npm では `typescript@7.x` として公開されており、中身は `@typescript/typescript-<os>-<cpu>`（21 プラットフォーム）の
+  npm では `typescript@7.x` として公開されており、中身は `@typescript/typescript-<os>-<cpu>`（20 プラットフォーム）の
   ネイティブバイナリと `lib.*.d.ts`。Node.js なしで直接起動できることを確認した。
 - **Biome**: npm の `@biomejs/biome` は `@biomejs/cli-<os>-<cpu>`（10 プラットフォーム）のネイティブバイナリを持つ。
   WASM 版の `github.com/wasilibs/go-biome/v2` は `cmd/biome` 以外が `internal/` で、バージョンも npm 版より遅れている
@@ -205,13 +205,26 @@ Pages ワークフローは Node.js を `PATH` から外した状態で `install
 
 ### Phase 2: コード品質
 
-- `check`: `node_modules/@typescript/typescript-<os>-<cpu>/lib/tsc` を直接起動し、エラー出力と終了コードをそのまま返す
-- `lint` / `fmt`: `node_modules/@biomejs/cli-<os>-<cpu>/biome` を直接起動する
-- `typescript` / `@biomejs/biome` が devDependencies にないときは、追加を促すメッセージを出す
-- ネイティブバイナリがないプラットフォームでは Go module 委譲に切り替える
+- `check`: `typescript` のプラットフォーム別パッケージにある `tsc` を直接起動し、エラー出力と終了コードをそのまま返す
+- `lint` / `fmt`: `@biomejs/biome` のプラットフォーム別パッケージにある `biome` を直接起動する
+- `typescript` / `@biomejs/biome` が package.json にないときは、追加を促すメッセージを出す
 - example の CI に `check` と `lint` を入れ、失敗したらデプロイしない
 
 **完了条件**: example に型エラーや lint 違反を入れると CI が落ちる。
+
+**状態**: 完了（2026-12-10）。
+
+- `check` は tsc、`lint` は `biome check`（lint・フォーマット・import 順の検査、書き込みなし）、
+  `fmt` は `biome check --write --linter-enabled=false`（フォーマットと import 順だけを直し、lint の修正はしない）を起動する。
+  先頭の `-C dir` 以外の引数はそのままツールに渡す。ツールが signal で止まったときは 128 + signal 番号で終わる。
+- バイナリは、`typescript` / `@biomejs/biome` の `optionalDependencies` のうち、`node_modules/` にあって
+  ホストの os / cpu / libc に合うパッケージから探す。パッケージ名の付け方がツールごとに違う（`-musl` など）ため、名前は組み立てない。
+- `typescript` が 6 以前（JavaScript 実装）のときは、7 以降に上げるよう案内する。
+- example に型エラーと lint 違反を入れると、`check` と `lint` が終了コード 1 で失敗することを確かめた。
+  Pages ワークフローは `build` の前にこの 2 つを実行する。
+- Go module 委譲への切り替えは見送った。ネイティブバイナリは tsc が 20、Biome が 10 のプラットフォームに
+  あり、gofront が動く主要な環境は揃っている。一方で委譲は初回に数分かかり、tsc は Go 1.27 を要求する。
+  必要になったら後続フェーズで扱う。
 
 ### Phase 3: 開発体験
 
@@ -259,7 +272,7 @@ Phase 5 までの CLI 体系の上に、`build --target` を増やす形で追�
 
 | 項目 | 内容 | 対応 |
 | --- | --- | --- |
-| ネイティブバイナリのない環境 | tsc は 21、Biome は 10 プラットフォーム分しか npm で配布されていない | Go module 委譲を予備にする |
+| ネイティブバイナリのない環境 | tsc は 20、Biome は 10 プラットフォーム分しか npm で配布されていない | Go module 委譲を予備にする |
 | npm パッケージ構成の変更 | プラットフォーム別パッケージの名前やバイナリの置き場所が変わると起動できなくなる | パッケージ名とパスの対応を gofront に持ち、`check` のテストで検出する |
 | Go module 委譲（予備）の制約 | tsc の Go モジュールにはタグがなく、`go 1.27` を要求する。初回は tsc で約 3 分、Biome で約 35 秒かかる。タグ名で指定すると毎回約 60 秒かかる | pseudo-version で固定し、`go install` で事前ビルドしておく（Phase 0 で確認済み） |
 | npm 依存解決の正しさ | npm と解決結果が違うと、動かないバンドルや型エラーになる | Phase 4 の比較テストで担保する |
