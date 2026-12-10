@@ -42,9 +42,30 @@ type DevOptions struct {
 	// Those without a Target forward to Go.
 	Proxies []Proxy
 	// Go, when set, is a Go program to build, run and restart on changes.
-	// It needs a proxy without a Target, which is how requests reach it.
+	// It needs a proxy without a Target, which is how requests reach it,
+	// or Assets.
 	Go *GoServer
+	// Assets, when set, routes as Cloudflare does for a Worker (Go) with
+	// static assets (the app): requests that match no file of the app go
+	// to the Worker.
+	Assets *AssetRouting
 }
+
+// AssetRouting is how Cloudflare answers requests that match no static
+// asset, from wrangler.jsonc's assets.not_found_handling.
+type AssetRouting struct {
+	// Navigation is what navigations (Sec-Fetch-Mode: navigate) that match
+	// no file get: NavigateApp (the app's index.html), Navigate404 (the
+	// nearest 404.html of public/, with status 404), or NavigateWorker.
+	// Other requests that match no file always go to the Worker.
+	Navigation string
+}
+
+const (
+	NavigateWorker = ""
+	NavigateApp    = "single-page-application"
+	Navigate404    = "404-page"
+)
 
 // Proxy forwards the requests whose URL path is Path or below it
 // (Path + "/...") to Target, or to DevOptions.Go when Target is nil, keeping
@@ -133,6 +154,7 @@ const eventsPath = "/__gofront/events"
 type devServer struct {
 	dir, base, outDir string
 	opts              DevOptions
+	toGo              *Proxy // the Worker of DevOptions.Assets
 
 	mu       sync.Mutex
 	html     string            // index.html as last read
@@ -172,9 +194,17 @@ func Serve(ctx context.Context, opts DevOptions) error {
 		}
 		bare = true
 	}
+	if opts.Assets != nil && opts.Go == nil {
+		return errors.New("asset routing needs the Worker in DevOptions.Go")
+	}
+	if opts.Assets != nil && base != "/" {
+		// On Cloudflare the assets are at / (deploy builds them so).
+		return fmt.Errorf("--base %s: a Worker's assets are served at /", base)
+	}
 	var goRun *goRunner
+	var toGo *Proxy // the Worker of asset routing
 	if opts.Go != nil {
-		if !bare {
+		if !bare && opts.Assets == nil {
 			return errors.New("--go needs a --proxy without a target, such as --proxy /api, to route requests to the Go server")
 		}
 		goBin, err := exec.LookPath("go")
@@ -186,11 +216,15 @@ func Serve(ctx context.Context, opts DevOptions) error {
 			return err
 		}
 		goRun = newGoRunner(dir, *opts.Go, port, opts.Env, goBin, opts.Logf)
+		target := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
 		for i, p := range opts.Proxies {
 			if p.Target == nil {
-				opts.Proxies[i].Target = &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
+				opts.Proxies[i].Target = target
 				opts.Proxies[i].goRun = goRun
 			}
+		}
+		if opts.Assets != nil {
+			toGo = &Proxy{Target: target, goRun: goRun}
 		}
 	}
 	for _, p := range opts.Proxies {
@@ -202,7 +236,7 @@ func Serve(ctx context.Context, opts DevOptions) error {
 		}
 	}
 	s := &devServer{
-		dir: dir, base: base, opts: opts,
+		dir: dir, base: base, opts: opts, toGo: toGo,
 		// Never written: esbuild runs with Write false. It only names the
 		// output paths, which become URL paths under base.
 		outDir:  filepath.Join(dir, ".gofront-dev"),
@@ -580,6 +614,15 @@ func (s *devServer) handler(done <-chan struct{}) http.Handler {
 	for i, p := range s.opts.Proxies {
 		proxies[i] = p.reverseProxy(s.opts.Logf)
 	}
+	var worker http.Handler
+	if s.toGo != nil {
+		rp := s.toGo.reverseProxy(s.opts.Logf)
+		worker = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The Worker's own Cache-Control, not dev's no-store.
+			w.Header().Del("Cache-Control")
+			rp.ServeHTTP(w, r)
+		})
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		for i, px := range s.opts.Proxies {
@@ -594,6 +637,10 @@ func (s *devServer) handler(done <-chan struct{}) http.Handler {
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if worker != nil {
+				worker.ServeHTTP(w, r) // assets answer GET and HEAD only
+				return
+			}
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
@@ -626,6 +673,45 @@ func (s *devServer) handler(done <-chan struct{}) http.Handler {
 				}
 			}
 		}
+		if worker != nil && (rel == "/" || rel == "/index.html") {
+			serveBytes(w, r, "index.html", []byte(s.page())) // an asset too
+			return
+		}
+		if worker != nil && !strings.HasSuffix(rel, ".html") {
+			// html_handling's default: /about is about.html or
+			// about/index.html. (Its redirects, such as /about.html to
+			// /about, are not reproduced.)
+			for _, c := range []string{rel + ".html", rel + "/index.html"} {
+				if f, err := os.OpenInRoot(filepath.Join(s.dir, "public"), strings.TrimPrefix(c, "/")); err == nil {
+					defer f.Close()
+					if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() {
+						http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
+						return
+					}
+				}
+			}
+		}
+		if worker != nil {
+			// Cloudflare: the Worker answers what no asset does, except
+			// navigations under single-page-application or 404-page.
+			// A file the app has not built yet goes there too, as on
+			// Cloudflare; the page asks again once it reloads.
+			navigate := r.Header.Get("Sec-Fetch-Mode") == "navigate"
+			switch {
+			case navigate && s.opts.Assets.Navigation == NavigateApp:
+				serveBytes(w, r, "index.html", []byte(s.page()))
+			case navigate && s.opts.Assets.Navigation == Navigate404:
+				// The search starts in the folder the URL names.
+				from := path.Dir(rel)
+				if strings.HasSuffix(p, "/") {
+					from = rel
+				}
+				s.serve404(w, r, from)
+			default:
+				worker.ServeHTTP(w, r)
+			}
+			return
+		}
 		// Paths without an extension are client-side routes: they get the
 		// app, as with --spa-fallback on a static host.
 		if ext := path.Ext(rel); ext != "" && ext != ".html" {
@@ -634,6 +720,30 @@ func (s *devServer) handler(done <-chan struct{}) http.Handler {
 		}
 		serveBytes(w, r, "index.html", []byte(s.page()))
 	})
+}
+
+// serve404 answers with the 404.html of public/ nearest to the folder from
+// (in it or above), as Cloudflare's 404-page handling does, or a bare 404.
+// The page comes as it is, without the reload client.
+func (s *devServer) serve404(w http.ResponseWriter, r *http.Request, from string) {
+	root, err := os.OpenRoot(filepath.Join(s.dir, "public"))
+	if err == nil {
+		defer root.Close()
+		for d := from; ; d = path.Dir(d) {
+			if b, err := root.ReadFile(strings.TrimPrefix(path.Join(d, "404.html"), "/")); err == nil {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusNotFound)
+				if r.Method != http.MethodHead {
+					w.Write(b)
+				}
+				return
+			}
+			if d == "/" || d == "." {
+				break
+			}
+		}
+	}
+	http.NotFound(w, r)
 }
 
 // page returns index.html with the built entries and the reload client.

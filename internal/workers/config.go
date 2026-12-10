@@ -327,3 +327,37 @@ func DevPaths(patterns []string) ([]string, error) {
 	}
 	return paths, nil
 }
+
+// Navigation is what Cloudflare gives a navigation (Sec-Fetch-Mode:
+// navigate) that matches no asset: "single-page-application" (index.html)
+// or "404-page" (the nearest 404.html), from assets.not_found_handling, or
+// "" when it goes to the Worker. Navigations skip the Worker only from
+// compatibility_date 2025-04-01 (assets_navigation_prefers_asset_serving);
+// before, every request that matches no asset reaches it.
+func (c *Config) Navigation() string {
+	if c.Assets == nil {
+		return ""
+	}
+	prefers := c.CompatibilityDate >= "2025-04-01"
+	if slices.Contains(c.CompatibilityFlags, "assets_navigation_prefers_asset_serving") {
+		prefers = true
+	}
+	if slices.Contains(c.CompatibilityFlags, "assets_navigation_has_no_effect") {
+		prefers = false
+	}
+	switch h := c.Assets.NotFoundHandling; {
+	case !prefers:
+		return ""
+	case h == "single-page-application" || h == "404-page":
+		return h
+	}
+	return ""
+}
+
+// HTMLMode is assets.html_handling, "auto-trailing-slash" when unset.
+func (a *Assets) HTMLMode() string {
+	if a == nil || a.HTMLHandling == "" {
+		return "auto-trailing-slash"
+	}
+	return a.HTMLHandling
+}

@@ -474,8 +474,11 @@ Wrangler（Node.js）に任せている。gofront はそれぞれを次のよう
   ものなので、workers-go のバージョンに合わせる。
 - `dev --worker .`: `--go` と同じ仕組み（ビルド、起動、変更で再起動、プロキシ）で、Go の代わりに Wasm を
   ビルドし、workerd を起動する。workerd の設定（capnp のテキスト）は gofront が書く。`vars` と `.dev.vars` を
-  環境変数として渡す。`assets.run_worker_first` のパスは workerd に、それ以外はフロントエンドに回す。
-  本番で静的アセットが先に答えるのと同じ並びになる。KV、D1、R2 は Miniflare が実装しているもので、workerd
+  環境変数として渡す。振り分けは本番と同じにする。`assets.run_worker_first` のパスは先に workerd に回し、
+  次にフロントエンドのファイルが答え、どれにも当たらないものは workerd に回す。ただし、
+  `not_found_handling` が `single-page-application` か `404-page` のときのナビゲーション
+  （`Sec-Fetch-Mode: navigate`）は、Worker を通さずにページか `404.html` を返す（`compatibility_date` が
+  2025-04-01 以降の動き）。KV、D1、R2 は Miniflare が実装しているもので、workerd
   単体にはないので、dev では使えない（`dev --go .` のネイティブ実行と同じく、テストでは差し替える）。
 - `deploy`: フロントエンドをビルドし、静的アセットを直接アップロードの API（BLAKE3 のハッシュによる
   マニフェスト、バケットごとのアップロード）で送ってから、Worker のモジュールと Wasm を multipart で送り、

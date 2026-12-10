@@ -24,7 +24,7 @@ func runDev(ctx context.Context, e *env, args []string) error {
 	base := fs.String("base", "/", "URL `path` the app is served under, as for build")
 	var proxies []build.Proxy
 	goPkg := fs.String("go", "", "build and run the Go main `package` (such as .) with $PORT set, restarting it when its Go files change; --proxy paths without a target go to it")
-	workerPkg := fs.String("worker", "", "build the Go main `package` (such as .) as a Cloudflare Worker (workers-go) and run it in workerd, restarting it when its Go files, wrangler.jsonc or .dev.vars change; the paths of assets.run_worker_first go to it")
+	workerPkg := fs.String("worker", "", "build the Go main `package` (such as .) as a Cloudflare Worker (workers-go) and run it in workerd, restarting it when its Go files, wrangler.jsonc or .dev.vars change; requests are routed to it as on Cloudflare, by assets.run_worker_first and not_found_handling")
 	fs.Func("proxy", "forward `/path=target` (a URL or :port) and the paths below it to another server, such as your Go API; a bare /path goes to the server of --go; repeatable", func(v string) error {
 		p, err := build.ParseProxy(v)
 		if err == nil {
@@ -45,16 +45,21 @@ func runDev(ctx context.Context, e *env, args []string) error {
 		*port, *strictPort = p, true
 	}
 	var goServer *build.GoServer
+	var assets *build.AssetRouting
 	switch {
 	case *goPkg != "" && *workerPkg != "":
 		return fmt.Errorf("%w: --go and --worker cannot go together", errUsage)
 	case *goPkg != "":
 		goServer = &build.GoServer{Package: *goPkg, Stdout: e.stdout, Stderr: e.stderr}
 	case *workerPkg != "":
-		w, workerProxies, err := devWorker(e, *dir)
+		if *base != "/" {
+			return fmt.Errorf("%w: --worker serves the app at /, as Cloudflare serves its assets", errUsage)
+		}
+		w, workerProxies, routing, err := devWorker(e, *dir)
 		if err != nil {
 			return err
 		}
+		assets = routing
 		goServer = &build.GoServer{Package: *workerPkg, Stdout: e.stdout, Stderr: e.stderr, Worker: w}
 		proxies = append(proxies, workerProxies...)
 	}
@@ -66,6 +71,7 @@ func runDev(ctx context.Context, e *env, args []string) error {
 		Env:        e.environ(),
 		Proxies:    proxies,
 		Go:         goServer,
+		Assets:     assets,
 		Logf:       e.logf,
 		Ready: func(url string) {
 			e.logf("gofront dev server ready at %s (Ctrl-C to stop)", url)
@@ -74,41 +80,40 @@ func runDev(ctx context.Context, e *env, args []string) error {
 }
 
 // devWorker reads the Worker's configuration in dir for dev --worker: how
-// to run it in workerd, and the paths that go to it.
-func devWorker(e *env, dir string) (*build.Worker, []build.Proxy, error) {
+// to run it in workerd, the paths that go to it first, and what the
+// requests that match no file of the app get, as on Cloudflare.
+func devWorker(e *env, dir string) (*build.Worker, []build.Proxy, *build.AssetRouting, error) {
 	c, err := workers.LoadConfig(dir)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if len(c.Ignored) > 0 {
 		e.logf("%s: gofront does not read %s", filepath.Base(c.Path), strings.Join(c.Ignored, ", "))
 	}
-	// The paths below are read once: the Worker restarts when wrangler.jsonc
-	// changes, but a change of run_worker_first needs dev to start again.
+	// The routing below is read once: the Worker restarts when
+	// wrangler.jsonc changes, but a change of run_worker_first or
+	// not_found_handling needs dev to start again.
 	if missing := workers.DevUnsupported(c); len(missing) > 0 {
 		e.logf("warning: workerd alone cannot give %s in dev (Wrangler's Miniflare does); the Worker fails where it uses them", strings.Join(missing, ", "))
 	}
 	bin, err := tools.Find(dir, tools.Workerd, npm.HostPlatform())
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	patterns, all, err := c.Assets.WorkerFirst()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if all {
-		return nil, nil, errors.New("assets.run_worker_first is true: the Worker would serve the assets through its binding, which dev cannot give; list the Worker's paths instead, such as [\"/api/*\"]")
+		return nil, nil, nil, errors.New("assets.run_worker_first is true: the Worker would serve the assets through its binding, which dev cannot give; list the Worker's paths instead, such as [\"/api/*\"]")
 	}
 	paths, err := workers.DevPaths(patterns)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var proxies []build.Proxy
 	for _, p := range paths {
 		proxies = append(proxies, build.Proxy{Path: p})
-	}
-	if len(proxies) == 0 {
-		return nil, nil, errors.New("dev --worker sends the paths of assets.run_worker_first to the Worker, and the rest to the page: list the Worker's paths there, such as [\"/api/*\"]")
 	}
 	devVarsFile := filepath.Join(dir, ".dev.vars")
 	w := &build.Worker{
@@ -130,7 +135,13 @@ func devWorker(e *env, dir string) (*build.Worker, []build.Proxy, error) {
 			return workers.WorkerdConfig(c, mods, workers.DevBindings(c, vars), addr)
 		},
 	}
-	return w, proxies, nil
+	if c.Assets != nil && c.Navigation() == build.NavigateWorker {
+		e.logf("note: as on Cloudflare with this not_found_handling and compatibility_date, page loads that match no file (the app's routes) go to the Worker; dev has no assets binding for it to answer them with the page (not_found_handling: \"single-page-application\" serves the page instead)")
+	}
+	if h := c.Assets.HTMLMode(); h != "auto-trailing-slash" {
+		e.logf("warning: dev serves HTML files as html_handling auto-trailing-slash does, not %s", h)
+	}
+	return w, proxies, &build.AssetRouting{Navigation: c.Navigation()}, nil
 }
 
 // flagSet reports whether the flag name was given on the command line.

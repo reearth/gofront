@@ -49,7 +49,7 @@ as they are, and the output goes to `dist/`.
 | Command | What it does |
 | --- | --- |
 | `gofront init [--template react\|fullstack\|wails\|workers] [--module path] [--no-install] [dir]` | Write a new project into `dir` (default: the current directory), add gofront to its `go.mod` and install packages. `fullstack` adds a Go server that embeds the page, with an API test, an end-to-end test and a Dockerfile. `wails` writes a Wails desktop app with the page in `frontend/`. `workers` adds a Go Worker for Cloudflare and `wrangler.jsonc`. An existing `README.md` or `.gitignore` is kept; any other file in the way stops it |
-| `gofront dev [--port 5173] [--strict-port] [--host localhost] [--base /] [--proxy /api=:8080]... [--go pkg \| --worker pkg]` | Serve the app from memory, rebuilding on change and reloading open pages. Build errors show over the page; unknown paths without an extension get the app, for client-side routing. `--proxy` forwards a path and everything below it, unchanged and with the same `Host`, to another server such as your Go API. `--go .` builds and runs that Go server itself, with `$PORT` set, and rebuilds and restarts it when its Go files change; a `--proxy /api` without a target goes to it. `--worker .` does the same with a [Cloudflare Worker](#cloudflare-workers) in workerd. Under `wails3 dev`, the port comes from `WAILS_VITE_PORT` |
+| `gofront dev [--port 5173] [--strict-port] [--host localhost] [--base /] [--proxy /api=:8080]... [--go pkg \| --worker pkg]` | Serve the app from memory, rebuilding on change and reloading open pages. Build errors show over the page; unknown paths without an extension get the app, for client-side routing. `--proxy` forwards a path and everything below it, unchanged and with the same `Host`, to another server such as your Go API. `--go .` builds and runs that Go server itself, with `$PORT` set, and rebuilds and restarts it when its Go files change; a `--proxy /api` without a target goes to it. `--worker .` does the same with a [Cloudflare Worker](#cloudflare-workers) in workerd, and routes requests as Cloudflare does instead of giving unknown paths the app. Under `wails3 dev`, the port comes from `WAILS_VITE_PORT` |
 | `gofront add [-D \| -O] [-E] <pkg>[@<range or tag>]...` | Add packages to `package.json`, update the lock, install |
 | `gofront remove <pkg>...` | Remove packages from `package.json` (`peerDependencies` included), the lock and `node_modules/` |
 | `gofront update [--latest] [pkg...]` | Move the named packages (all without names) to the newest versions their ranges allow. `--latest` goes beyond the range and saves `^<latest>` in `package.json` (`peerDependencies` keep their ranges) |
@@ -170,10 +170,17 @@ go tool gofront deploy           # with CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCO
 - The Worker is built like workers-go's own template does: `go run` of the project's
   `workers-assets-gen` writes the JavaScript glue, and `GOOS=js GOARCH=wasm go build` the Wasm.
 - `dev --worker .` runs it in workerd, Cloudflare's runtime, as npm ships it (`workerd` in
-  devDependencies). The paths of `assets.run_worker_first` (such as `"/api/*"`) go to the
-  Worker and the rest to the page, as in production. `vars` and `.dev.vars` become its
-  environment. A Go file, `wrangler.jsonc` or `.dev.vars` change rebuilds and restarts it
-  (a change of `run_worker_first` needs dev to start again).
+  devDependencies). Requests are routed as on Cloudflare: the paths of
+  `assets.run_worker_first` (such as `"/api/*"`) go to the Worker first; the page's files
+  (`about` also finds `about.html`) answer next; what matches none goes to the Worker,
+  except navigations (`Sec-Fetch-Mode: navigate`) under `not_found_handling`
+  `single-page-application` (they get the page) or `404-page` (the nearest `404.html` of
+  `public/`), from `compatibility_date` 2025-04-01 as on Cloudflare. Methods other than GET
+  and HEAD go to the Worker. The app is at `/` (no `--base`), and `html_handling`'s
+  redirects (such as `/about.html` to `/about`) are not reproduced. `vars` and `.dev.vars`
+  become its environment. A Go file, `wrangler.jsonc` or `.dev.vars` change rebuilds and
+  restarts it (a change of `run_worker_first` or `not_found_handling` needs dev to start
+  again).
   workerd alone has no KV, D1 or R2 (Wrangler's Miniflare adds them), so a Worker that uses
   them fails in dev where it does.
 - `deploy` builds the page into `assets.directory`, uploads the files Cloudflare lacks (by

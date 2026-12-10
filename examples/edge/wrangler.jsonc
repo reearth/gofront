@@ -8,8 +8,9 @@
     "GREETING": "Hello from Go on Cloudflare Workers"
   },
   // The page, which gofront deploy builds into dist/. Requests under /api/
-  // go to the Worker; Cloudflare serves the rest from the files, and the
-  // app's routes get index.html.
+  // go to the Worker first; Cloudflare serves the rest from the files, the
+  // app's routes (navigations) get index.html, and other requests that
+  // match no file reach the Worker too.
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application",

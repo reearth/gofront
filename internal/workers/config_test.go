@@ -109,3 +109,29 @@ func TestDevPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestNavigation(t *testing.T) {
+	for _, c := range []struct {
+		date, handling string
+		flags          []string
+		want           string
+	}{
+		{"2026-12-01", "single-page-application", nil, "single-page-application"},
+		{"2026-12-01", "404-page", nil, "404-page"},
+		{"2026-12-01", "none", nil, ""},
+		{"2026-12-01", "", nil, ""},
+		{"2025-03-31", "single-page-application", nil, ""},
+		{"2025-04-01", "single-page-application", nil, "single-page-application"},
+		{"2025-03-31", "404-page", nil, ""},
+		{"2025-03-31", "single-page-application", []string{"assets_navigation_prefers_asset_serving"}, "single-page-application"},
+		{"2026-12-01", "single-page-application", []string{"assets_navigation_has_no_effect"}, ""},
+	} {
+		cfg := &Config{CompatibilityDate: c.date, CompatibilityFlags: c.flags, Assets: &Assets{NotFoundHandling: c.handling}}
+		if got := cfg.Navigation(); got != c.want {
+			t.Errorf("%s %s %v: %q, want %q", c.date, c.handling, c.flags, got, c.want)
+		}
+	}
+	if (&Config{}).Navigation() != "" {
+		t.Error("no assets")
+	}
+}
