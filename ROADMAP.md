@@ -1,0 +1,267 @@
+# gofront ロードマップ
+
+## ゴール
+
+Go SDK だけをインストールした状態から、React + TypeScript のフロントエンドを
+初期化・依存取得・型チェック・Lint・ビルド・デプロイまで進められるようにする。
+その入口を `gofront` という一つの CLI にまとめる。
+
+```sh
+go get -tool github.com/eukarya-inc/gofront/cmd/gofront
+go tool gofront init --template react
+go tool gofront add react react-dom
+go tool gofront dev
+go tool gofront check
+go tool gofront build
+```
+
+「Go だけで React アプリを開発できる」ことの証明として、`examples/react-pages` を
+GitHub Pages にデプロイし、その CI がリポジトリ側で Node.js / npm を一切セットアップしないことを示す。
+
+### このロードマップで扱わないもの
+
+IDEA の後半（Wails によるデスクトップ・モバイル、workers-go によるエッジ、wazero プラグイン基盤、
+ローカル AI）は、CLI と example が成立してから着手する。末尾の「後続フェーズ」に位置づけだけ残す。
+
+## CLI の設計方針
+
+### 「一つの CLI」の意味
+
+ユーザーが触る入口・バージョン・設定を一つにする、という意味で一つにする。
+すべてを一つのバイナリにリンクすることにはこだわらない。
+各機能を次の 4 通りのどれで実現するかを機能ごとに決める。
+
+| 方式 | 内容 | 向いているもの |
+| --- | --- | --- |
+| In-process | Go ライブラリとして gofront にリンクする | esbuild、npm 取得、開発サーバー |
+| npm ネイティブバイナリ | npm で配布されているプラットフォーム別のネイティブバイナリを、gofront の npm 取得で `node_modules/` に入れ、JS のラッパーを通さずに直接起動する | tsc（`typescript@7`）、Biome（`@biomejs/biome`） |
+| Go module 委譲 | gofront が pseudo-version まで固定したツールを `go install` で gofront のキャッシュにビルドし、そのバイナリを起動する | npm ネイティブバイナリが提供されていないプラットフォーム向けの予備 |
+| WASM 埋め込み | WASM を gofront に埋め込み、wazero で実行する | 将来の選択肢。真の単一バイナリにしたい場合 |
+
+tsc と Biome は npm ネイティブバイナリを主に使う。理由は次のとおり。
+
+- バージョンを `package.json` とロックファイルで管理でき、エディタや npm を使う開発者と揃う。
+- 改ざんの検出は、ロックファイルの integrity（sha512）で行える。
+- コンパイルが不要で、初回も数秒で使える。Go 1.27 も要求しない。
+- 公式ビルドなので、go-biome（WASM 版）より新しく速い。
+
+Go Modules での管理という原則からは外れるが、「既存のエコシステムを活用する」という原則に沿う選択とする。
+Go module 委譲は Phase 0 で動作を確認済みで、予備として残す（`spike/phase0/RESULT.md`）。
+
+### コマンドと実装方式
+
+| コマンド | 役割 | 実装 | 方式 |
+| --- | --- | --- | --- |
+| `init` | テンプレート展開 | `embed.FS` | In-process |
+| `add` / `remove` / `update` | 依存の追加・更新とロックファイル生成 | 自前のリゾルバ（npm registry のメタデータ + semver） | In-process |
+| `install` | ロックファイルから `node_modules/` を復元 | npmgo | In-process |
+| `build` | バンドル・minify・HTML 生成・アセットコピー | esbuild Go API | In-process |
+| `dev` | 開発サーバー・Live Reload・SPA フォールバック | esbuild Context API + `net/http` + SSE | In-process |
+| `check` | 型チェック | TypeScript 7 の `tsc`（`typescript@7`） | npm ネイティブバイナリ |
+| `lint` / `fmt` | Lint・Format | Biome（`@biomejs/biome`） | npm ネイティブバイナリ |
+| `test` | ブラウザ E2E | chromedp | In-process（後のフェーズ） |
+
+### 外部ツールの現状（2026-12 時点で確認）
+
+IDEA に書かれている前提から変わっている点がある。
+
+- **TypeScript Native**: `microsoft/typescript-go` は 2026-08 にアーカイブされ、TypeScript 7 として
+  `microsoft/TypeScript` 本体に統合された。Go モジュールは `github.com/microsoft/TypeScript/tsc`、
+  コマンド名は `tsgo` ではなく `tsc`。コードは `internal/` 配下なのでライブラリとしては import できない。
+  Go モジュール用のタグは切られていないため、固定するのは pseudo-version になる。
+  なお `packages/typescript-wasip1-wasm` に実験的な wasip1 ビルドがあり、WASM 埋め込みの候補になる。
+  npm では `typescript@7.x` として公開されており、中身は `@typescript/typescript-<os>-<cpu>`（21 プラットフォーム）の
+  ネイティブバイナリと `lib.*.d.ts`。Node.js なしで直接起動できることを確認した。
+- **Biome**: npm の `@biomejs/biome` は `@biomejs/cli-<os>-<cpu>`（10 プラットフォーム）のネイティブバイナリを持つ。
+  WASM 版の `github.com/wasilibs/go-biome/v2` は `cmd/biome` 以外が `internal/` で、バージョンも npm 版より遅れている
+  （2026-12 時点で npm 2.6.10、go-biome 2.5.1）。
+- **npmgo**: `package-lock.json` からのインストール、tarball キャッシュ、esbuild プラグインを持つ。
+  ロックファイルの生成（依存解決）は持たないので、`add` / `update` は gofront 側で実装する。
+
+### ロックファイル
+
+`package-lock.json`（lockfileVersion 3）互換で書き出す。理由は 2 つある。
+
+- npmgo がそのまま読める。
+- Node.js を使う開発者が同じリポジトリで `npm ci` を使っても壊れない。
+
+独自形式のほうが実装は楽だが、npm との相互運用を捨てるほどの利点はない。
+
+### 設定
+
+まずは規約 + CLI フラグで済ませ、設定ファイルは置かない。
+
+- エントリ: `index.html` と、そこから参照される `src/main.tsx`
+- 出力: `dist/`
+- 公開パス: `--base`（GitHub Pages のプロジェクトページでは `/<repo>/`）
+- 環境変数: `GOFRONT_PUBLIC_*` を `import.meta.env` に `define` で注入する
+
+設定項目が増えてきたら `gofront.json` を導入する（Phase 3 で判断）。
+
+## example: `examples/react-pages`
+
+GitHub Pages で公開する React SPA。小さいが、実用上の論点が一通り現れる内容にする。
+
+- React + TypeScript + CSS
+- クライアントサイドルーティング（推移的依存を持つ npm パッケージの例も兼ねる）
+- `@types/*` を使った型チェックが CI で通ること
+- 環境変数の注入（ビルド時刻やコミット SHA の表示）
+
+### 構成
+
+```
+examples/react-pages/
+├── go.mod              # tool github.com/eukarya-inc/gofront/cmd/gofront
+├── package.json
+├── package-lock.json   # gofront add で生成
+├── tsconfig.json
+├── biome.json
+├── index.html
+└── src/
+    ├── main.tsx
+    ├── App.tsx
+    └── styles.css
+```
+
+開発中は `go.mod` の `replace` でリポジトリ内の gofront を参照する。
+
+### GitHub Pages 特有の対応
+
+| 課題 | 対応 |
+| --- | --- |
+| プロジェクトページは `/<repo>/` 配下で配信される | `build --base` でアセット URL とルーターの basename を揃える |
+| SPA のディープリンクが 404 になる | `index.html` を `404.html` としても出力する（`build --spa-fallback`） |
+| キャッシュ | エントリ以外のアセットはハッシュ付きファイル名にする |
+
+Actions からデプロイする方式（`actions/deploy-pages`）では Jekyll が動かないので、`.nojekyll` は出力しない。
+
+### デプロイワークフロー
+
+`.github/workflows/pages.yml`。Go 以外をセットアップせず、gofront は `PATH` から Node.js を外して実行する。
+
+```yaml
+steps:
+  - uses: actions/checkout
+  - uses: actions/setup-go
+  - uses: actions/configure-pages        # base_path（/<repo>）を得る
+  - run: |
+      go tool gofront install --frozen   # ロックファイルが古ければ失敗する
+      go tool gofront build --base "$BASE_PATH/" --spa-fallback
+  - uses: actions/upload-pages-artifact
+  - uses: actions/deploy-pages
+```
+
+Phase 2 で `gofront check` と `gofront lint` をこの間に入れる。
+
+`actions/*` 自体はランナー内蔵の Node.js で動くが、これは GitHub Actions の実行基盤であり、
+プロジェクトが要求する SDK ではない。主張は「リポジトリ側で Node.js / npm をセットアップしない」に限定する。
+それを示すため、gofront のステップは `PATH` から Node.js を外した状態で実行し、
+`node` が見つからないことを確認するステップも置く。
+
+## フェーズ
+
+各フェーズは完了条件を満たした時点で次に進む。
+
+### Phase 0: 技術検証
+
+CLI を作る前に、組み合わせが成立するかを捨てるつもりのコードで確かめる。
+
+- npm registry からメタデータと tarball を取り、react / react-dom / @types/react を `node_modules/` に展開できる
+- esbuild Go API で React + TSX をバンドルできる
+- `go run github.com/microsoft/TypeScript/tsc/cmd/tsc@<pseudo-version>` が `node_modules/@types` を解決して型チェックできる
+- `go run github.com/wasilibs/go-biome/v2/cmd/biome@v2.5.1` で lint / format できる
+- npm 配布のネイティブバイナリ（tsc、Biome）を Node.js なしで直接起動できる
+- 上記それぞれの初回・2 回目の所要時間を測る
+
+**完了条件**: Node.js のない環境で、Go だけで React アプリのビルドと型チェックが通るスクリプトがある。
+
+**状態**: 完了（2026-12-10）。結果と再現手順は `spike/phase0/RESULT.md`。
+
+### Phase 1: MVP（ビルドと Pages 公開）
+
+- `cmd/gofront` の骨格（サブコマンド、終了コードの伝播、`--help`）
+- `add` / `install`: 最小リゾルバ（semver 解決、`dependencies` / `devDependencies`、重複排除）と
+  `package-lock.json` v3 の書き出し、npmgo による復元
+- リゾルバの `optionalDependencies` 対応（`os` / `cpu` 付きでロックファイルに全プラットフォーム分を書き、
+  インストール時に該当するものだけ展開する）。Phase 2 で tsc と Biome のネイティブバイナリを取るのに必要
+- `build`: `index.html` の書き換え、ハッシュ付き出力、`--base`、`--spa-fallback`、`public/` のコピー
+- `examples/react-pages` と Pages デプロイワークフロー
+
+**完了条件**: example が GitHub Pages で公開され、その CI で Node.js がセットアップされていない。
+
+**状態**: 実装済み（2026-12-10）。GitHub Pages での公開は未確認。
+
+- `add` / `install` / `build` / `version` を実装した。`add` と `install` は Node.js なしで動き、
+  example で生成したロックファイル（41 パッケージ、tsc と Biome の全プラットフォーム分を含む）は
+  npm 11 の `--package-lock-only` と、各エントリの version / resolved / integrity / フラグ / os / cpu /
+  依存関係まで一致した。
+- npmgo は他プラットフォームの optional パッケージも展開してしまうため、gofront がロックファイルを
+  ホストのプラットフォーム向けに絞ってから npmgo に渡している。
+- `build --base /gofront/ --spa-fallback` の出力を Pages と同じ配信方法（`/gofront/` 配下、
+  不明なパスは 404.html）で確認し、ディープリンクの再読み込みまで動いた。
+- `remove` は Phase 4 に回した。npmgo は不要になったパッケージを `node_modules/` から消さないため、
+  `remove` と合わせて掃除の仕組みが要る。
+
+### Phase 2: コード品質
+
+- `check`: `node_modules/@typescript/typescript-<os>-<cpu>/lib/tsc` を直接起動し、エラー出力と終了コードをそのまま返す
+- `lint` / `fmt`: `node_modules/@biomejs/cli-<os>-<cpu>/biome` を直接起動する
+- `typescript` / `@biomejs/biome` が devDependencies にないときは、追加を促すメッセージを出す
+- ネイティブバイナリがないプラットフォームでは Go module 委譲に切り替える
+- example の CI に `check` と `lint` を入れ、失敗したらデプロイしない
+
+**完了条件**: example に型エラーや lint 違反を入れると CI が落ちる。
+
+### Phase 3: 開発体験
+
+- `dev`: esbuild の watch + serve、SSE による Live Reload、SPA フォールバック
+- `init --template react`: テンプレートを `embed.FS` から展開し、`go.mod` の `tool` 行まで書く
+- 設定ファイル（`gofront.json`）を導入するかの判断
+
+**完了条件**: `go tool gofront init` から `dev` で画面が出るまで、README の手順 3 行で到達できる。
+
+### Phase 4: npm 依存管理の強化
+
+IDEA で「最大の未解決課題」とされている部分。対象はブラウザで動くパッケージに限定する。
+
+- `peerDependencies`、`optionalDependencies`、`overrides`
+- `update`（範囲内更新・`--latest`）、`remove`、不要になったパッケージの `node_modules/` からの削除
+- `exports` / `browser` フィールドを前提にしたバンドル解決の確認
+- ライフサイクルスクリプトは実行しない（実行が必要なパッケージは対象外と明記する）
+- 有名パッケージ数十個で `npm install` と解決結果を比較するテスト
+
+**完了条件**: 代表的な React エコシステムのパッケージ群（ルーター、状態管理、UI ライブラリ）で、
+npm と同等のロックファイルが生成される。
+
+### Phase 5: Go バックエンドとの統合
+
+- `build --target web`: フロントエンドを `embed.FS` で Go バイナリに埋め込む
+- `dev` で Go の API サーバーへのプロキシ
+- 2 つ目の example として、Go API + React の単一バイナリアプリ（Cloud Run などへのコンテナ配布）
+- `test`: chromedp による E2E
+
+**完了条件**: `go build` 一回で、フロントエンド込みの単一バイナリができる。
+
+### 後続フェーズ（IDEA の範囲）
+
+Phase 5 までの CLI 体系の上に、`build --target` を増やす形で追加する。
+
+| 対象 | 技術 | 補足 |
+| --- | --- | --- |
+| デスクトップ | Wails v3 | フロントエンドビルドを gofront に置き換える |
+| エッジ | workers-go | デプロイ（Wrangler）の Node.js 依存は別課題 |
+| プラグイン | wazero | |
+| ローカル AI | ONNX Runtime / Python Sidecar | |
+| モバイル | Wails v3 Mobile | 追加 SDK が必要 |
+
+## リスクと未決事項
+
+| 項目 | 内容 | 対応 |
+| --- | --- | --- |
+| ネイティブバイナリのない環境 | tsc は 21、Biome は 10 プラットフォーム分しか npm で配布されていない | Go module 委譲を予備にする |
+| npm パッケージ構成の変更 | プラットフォーム別パッケージの名前やバイナリの置き場所が変わると起動できなくなる | パッケージ名とパスの対応を gofront に持ち、`check` のテストで検出する |
+| Go module 委譲（予備）の制約 | tsc の Go モジュールにはタグがなく、`go 1.27` を要求する。初回は tsc で約 3 分、Biome で約 35 秒かかる。タグ名で指定すると毎回約 60 秒かかる | pseudo-version で固定し、`go install` で事前ビルドしておく（Phase 0 で確認済み） |
+| npm 依存解決の正しさ | npm と解決結果が違うと、動かないバンドルや型エラーになる | Phase 4 の比較テストで担保する |
+| React Fast Refresh | 未対応。Live Reload で代替する | 需要が出たら esbuild プラグインで検討する |
+| フロントエンドの単体テスト | Node.js なしの成熟した選択肢がない | Phase 5 の E2E で代替し、単体テストは別途調査する |
+| npmgo の成熟度 | 個人プロジェクトで利用者が少ない | インターフェースを薄く挟み、差し替え可能にしておく |
