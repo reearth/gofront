@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -163,6 +164,7 @@ func bundleTests(dir string, files []string, environ []string) (assets map[strin
 	outDir := filepath.Join(dir, ".gofront-test") // nothing is written there
 	assets = map[string][]byte{}
 	buildErrs = map[int]string{}
+	others := []api.Plugin{publicURLs("/"), wailsTypedEvents(dir)}
 	for i, f := range files {
 		r := api.Build(api.BuildOptions{
 			AbsWorkingDir:       dir,
@@ -170,16 +172,17 @@ func bundleTests(dir string, files []string, environ []string) (assets map[strin
 			Bundle:              true,
 			Format:              api.FormatESModule,
 			Platform:            api.PlatformBrowser,
-			Target:              api.ES2020,
-			JSX:                 api.JSXAutomatic,
-			Outdir:              filepath.Join(outDir, "assets"),
-			EntryNames:          "[name]",
-			AssetNames:          "[name]-[hash]",
-			PublicPath:          "/assets/",
-			Define:              define,
-			Loader:              assetLoaders,
-			Plugins:             []api.Plugin{testModules(dir), publicURLs("/"), wailsTypedEvents(dir)},
-			LogLevel:            api.LogLevelSilent,
+			// Headless Chrome only, and the mocks module awaits at its top level.
+			Target:     api.ES2022,
+			JSX:        api.JSXAutomatic,
+			Outdir:     filepath.Join(outDir, "assets"),
+			EntryNames: "[name]",
+			AssetNames: "[name]-[hash]",
+			PublicPath: "/assets/",
+			Define:     define,
+			Loader:     assetLoaders,
+			Plugins:    append([]api.Plugin{testModules(dir, define, others)}, others...),
+			LogLevel:   api.LogLevelSilent,
 		})
 		if len(r.Errors) > 0 {
 			msgs := api.FormatMessages(r.Errors, api.FormatMessagesOptions{Kind: api.ErrorMessage})
@@ -198,25 +201,104 @@ func bundleTests(dir string, files []string, environ []string) (assets map[strin
 }
 
 // testModules gives each test file an entry that loads the runtime, then
-// the file, which defines its tests, and then runs them; and resolves
-// gofront:test to the runtime. Loading the runtime first puts the global
-// hooks in place before the file's own imports (Testing Library) look for
-// them.
-func testModules(dir string) api.Plugin {
+// the file's mocks (mocks.go), then the file, which defines its tests, and
+// then runs them; and resolves gofront:test to the runtime. Loading the
+// runtime first puts the global hooks in place before the file's own
+// imports (Testing Library) look for them. A build holds one test file, so
+// the plugin keeps that file's mocks. Other plugins (publicURLs,
+// wailsTypedEvents) go in plugins, for finding what a mocked module exports.
+func testModules(dir string, define map[string]string, plugins []api.Plugin) api.Plugin {
+	// mocksModule marks the imports of the mocks module, which get the
+	// real modules.
+	type mocksModule struct{}
+	type mock struct {
+		spec    string
+		exports []string
+		cjs     bool
+	}
 	return api.Plugin{
 		Name: "gofront-test",
 		Setup: func(b api.PluginBuild) {
+			eventCreate := eventCreateFile(dir)
+			if p, err := filepath.EvalSymlinks(eventCreate); err == nil {
+				eventCreate = p // as esbuild names it
+			}
+			// Set by the entry's OnLoad, before any other module resolves.
+			var (
+				file   string              // the test file's absolute path
+				mocks  *fileMocks          // its vi.mock and vi.hoisted statements
+				mocked = map[string]mock{} // resolved namespace:path -> mock
+			)
+
 			b.OnResolve(api.OnResolveOptions{Filter: `^gofront-test-entry:`}, func(a api.OnResolveArgs) (api.OnResolveResult, error) {
 				return api.OnResolveResult{Path: strings.TrimPrefix(a.Path, "gofront-test-entry:"), Namespace: "gofront-test-entry"}, nil
 			})
 			b.OnLoad(api.OnLoadOptions{Filter: `.*`, Namespace: "gofront-test-entry"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
-				file, err := json.Marshal("./" + a.Path)
+				// As esbuild names it (with symbolic links resolved), to know
+				// the file when it loads.
+				r := b.Resolve("./"+a.Path, api.ResolveOptions{ResolveDir: dir, Kind: api.ResolveJSImportStatement, PluginData: skip{}})
+				if len(r.Errors) > 0 {
+					return api.OnLoadResult{}, fmt.Errorf("%s: %s", a.Path, r.Errors[0].Text)
+				}
+				file = r.Path
+				src, err := os.ReadFile(file)
 				if err != nil {
 					return api.OnLoadResult{}, err
 				}
-				js := "import \"gofront:test\";\nimport " + string(file) + ";\nimport { __run } from \"gofront:test\";\n__run();\n"
+				mocks, err = splitMocks(string(src), loaderOf(file))
+				if err != nil {
+					return api.OnLoadResult{}, fmt.Errorf("%s: %w", a.Path, err)
+				}
+				if mocks != nil {
+					for _, spec := range mocks.specs {
+						if err := addMock(b, dir, file, spec, define, plugins, func(key string, exports []string, cjs bool) {
+							mocked[key] = mock{spec, exports, cjs}
+						}); err != nil {
+							return api.OnLoadResult{}, fmt.Errorf("%s: vi.mock(%q): %w", a.Path, spec, err)
+						}
+					}
+				}
+				q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+				js := "import \"gofront:test\";\n"
+				if mocks != nil {
+					js += "import " + q("./"+a.Path+mocksSuffix) + ";\n"
+				}
+				js += "import " + q("./"+a.Path) + ";\nimport { __run } from \"gofront:test\";\n__run();\n"
 				return api.OnLoadResult{Contents: &js, ResolveDir: dir, Loader: api.LoaderJS}, nil
 			})
+
+			// The test file, without its mock statements, and its mocks
+			// module. esbuild resolves both as usual, so the file keeps its
+			// tsconfig settings.
+			b.OnLoad(api.OnLoadOptions{Filter: `.*`, Namespace: "file"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
+				if a.Path != file || mocks == nil {
+					return api.OnLoadResult{}, nil
+				}
+				q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+				self := q("./" + filepath.Base(file) + mocksSuffix)
+				if a.Suffix != mocksSuffix {
+					js := mocks.rewrite
+					if len(mocks.names) > 0 {
+						// At the end, so that line numbers (and a #! line)
+						// stay; imports run first wherever they are.
+						js += "\n;import { " + strings.Join(mocks.names, ", ") + " } from " + self + ";\n"
+					}
+					return api.OnLoadResult{Contents: &js, Loader: loaderOf(file)}, nil
+				}
+				// The statements keep their lines; what they need goes on
+				// the first, and the factories run at the end.
+				var js strings.Builder
+				js.WriteString("import { vi as __vi, __mock, __settleMocks } from \"gofront:test\"; const __originals = {")
+				for _, spec := range mocks.specs {
+					fmt.Fprintf(&js, " %s: () => import(%s),", q(spec), q(spec))
+				}
+				js.WriteString(" }; const vi = { ...__vi, mock: (spec, factory) => __mock(spec, factory, __originals[spec]) }; ")
+				js.WriteString(mocks.module)
+				js.WriteString("\nawait __settleMocks();\n")
+				out := js.String()
+				return api.OnLoadResult{Contents: &out, Loader: loaderOf(file), PluginData: mocksModule{}}, nil
+			})
+
 			b.OnResolve(api.OnResolveOptions{Filter: `^gofront:test$`}, func(api.OnResolveArgs) (api.OnResolveResult, error) {
 				return api.OnResolveResult{Path: "gofront:test", Namespace: "gofront-test"}, nil
 			})
@@ -224,8 +306,88 @@ func testModules(dir string) api.Plugin {
 				js := testRuntime
 				return api.OnLoadResult{Contents: &js, ResolveDir: dir, Loader: api.LoaderJS}, nil
 			})
+
+			// Every other import from a file: when it is a mocked module,
+			// the mock. Esbuild then resolves the rest again, as usual.
+			b.OnResolve(api.OnResolveOptions{Filter: `.*`, Namespace: "file"}, func(a api.OnResolveArgs) (api.OnResolveResult, error) {
+				if len(mocked) == 0 {
+					return api.OnResolveResult{}, nil
+				}
+				switch a.PluginData.(type) {
+				case skip, mocksModule:
+					return api.OnResolveResult{}, nil
+				}
+				// The event types that wailsTypedEvents adds to the Wails
+				// runtime are part of it: when a factory loads the real
+				// runtime, they get the real one too. The data models they
+				// import are app code, and get the mock like the rest.
+				if eventCreate != "" && a.Importer == eventCreate {
+					return api.OnResolveResult{}, nil
+				}
+				// Returning r for a module that is not mocked would save
+				// esbuild's second resolution, but a plugin's result loses
+				// the file's tsconfig settings.
+				r := b.Resolve(a.Path, api.ResolveOptions{Importer: a.Importer, Namespace: a.Namespace, ResolveDir: a.ResolveDir, Kind: a.Kind, With: a.With, PluginData: skip{}})
+				if len(r.Errors) > 0 {
+					return api.OnResolveResult{}, nil // esbuild reports it
+				}
+				m, ok := mocked[r.Namespace+":"+r.Path+r.Suffix]
+				if !ok {
+					return api.OnResolveResult{}, nil
+				}
+				return api.OnResolveResult{Path: m.spec, Namespace: "gofront-mock", PluginData: m}, nil
+			})
+			b.OnLoad(api.OnLoadOptions{Filter: `.*`, Namespace: "gofront-mock"}, func(a api.OnLoadArgs) (api.OnLoadResult, error) {
+				m := a.PluginData.(mock)
+				js := mockModule(m.spec, m.exports, m.cjs)
+				return api.OnLoadResult{Contents: &js, ResolveDir: dir, Loader: api.LoaderJS}, nil
+			})
 		},
 	}
+}
+
+// skip marks the resolutions the plugin asks esbuild for itself.
+type skip struct{}
+
+// addMock resolves spec from the test file, as an import and as a require
+// (a package may give each its own file), and finds what the module
+// exports; add gets each resolution's key.
+func addMock(b api.PluginBuild, dir, file, spec string, define map[string]string, plugins []api.Plugin, add func(key string, exports []string, cjs bool)) error {
+	var exports []string
+	var cjs bool
+	for i, kind := range []api.ResolveKind{api.ResolveJSImportStatement, api.ResolveJSRequireCall} {
+		r := b.Resolve(spec, api.ResolveOptions{Importer: file, Namespace: "file", ResolveDir: filepath.Dir(file), Kind: kind, PluginData: skip{}})
+		if len(r.Errors) > 0 {
+			if i == 0 {
+				return fmt.Errorf("%s", r.Errors[0].Text)
+			}
+			continue
+		}
+		if r.Namespace != "file" || r.External {
+			return fmt.Errorf("only files can be mocked; this resolves to %s:%s", r.Namespace, r.Path)
+		}
+		if i == 0 {
+			var err error
+			if exports, cjs, err = moduleShape(dir, r.Path, define, plugins); err != nil {
+				return err
+			}
+		}
+		add(r.Namespace+":"+r.Path+r.Suffix, exports, cjs)
+	}
+	return nil
+}
+
+// loaderOf picks esbuild's loader for a source file by its extension.
+func loaderOf(p string) api.Loader {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".ts", ".mts", ".cts":
+		return api.LoaderTS
+	case ".tsx":
+		return api.LoaderTSX
+	case ".jsx":
+		return api.LoaderJSX
+	}
+	return api.LoaderJS
 }
 
 // unitHandler serves a page for each test file, the bundles, and public/ at

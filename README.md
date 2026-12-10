@@ -205,6 +205,24 @@ test("counts clicks", async () => {
   matchers such as `expect.any(Number)`.
 - `vi.fn`, `vi.spyOn`, `vi.restoreAllMocks`, and `vi.waitFor` for what happens
   after a render or a fetch.
+- `vi.mock(path, factory?)` replaces a module for the app's modules and the
+  test file: with the object the factory returns, or, without a factory,
+  with its exports, where functions, class methods and the functions of
+  plain objects (a Wails service) become `vi.fn()`. The factory gets
+  `importOriginal` for the real module, and `vi.mocked` gives a mocked export
+  the types of a mock. As in Vitest, the calls run before the file's imports,
+  so a factory can use only what `const x = vi.hoisted(() => ...)` declares.
+  gofront does this by moving those statements into a module that loads
+  first, so each must start a line at the top level of the file, as
+  formatters write it, and the path must be a string. Unlike Vitest:
+  - every factory runs when the file starts, in order, whether or not
+    anything imports its module;
+  - what a factory loads itself (`importOriginal`, `import()`) gets the real
+    modules, and a module it loads that reads a mocked one as it loads finds
+    it empty (Wails' event types are an exception: they get the real runtime,
+    but the event data models they import do not);
+  - for a CommonJS package, the factory's `default` is what `require` gives,
+    with the other names added to it.
 - `userEvent.click`, `dblClick`, `hover`, `type`, `clear` and `keyboard`: gofront
   sends them to Chrome as real mouse and keyboard input, and each waits a frame
   for React to render. Keys go in braces, as in Testing Library: `{Enter}`,
@@ -225,7 +243,7 @@ test("counts clicks", async () => {
   in `"types": ["gofront__test"]` (TypeScript 6 and later load no `@types`
   package unless it is listed). In a project made before, delete
   `src/gofront-test.d.ts` and add `"gofront__test"` to `compilerOptions.types`.
-- Not yet: watch mode, picking tests by name, `vi.mock`, fake timers,
+- Not yet: watch mode, picking tests by name, `vi.doMock` and `vi.importActual`, fake timers,
   snapshots, coverage and source locations in errors.
 
 ### npm compatibility

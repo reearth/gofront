@@ -19,7 +19,7 @@ CGO_ENABLED=0 go tool wails3 build     # the same without a C compiler (experime
 ```sh
 go tool gofront check    # type-check (TypeScript 7)
 go tool gofront lint     # lint and check formatting (Biome); fmt formats
-go tool gofront test     # unit tests (src/*.test.tsx, when you add some) in headless Chrome
+go tool gofront test     # unit tests (src/*.test.tsx) in headless Chrome, with the bindings mocked
 go tool gofront add <package>
 ```
 

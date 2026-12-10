@@ -813,10 +813,137 @@ function spyOn(obj, key) {
   return spy;
 }
 
+// --- module mocks ---
+//
+// gofront moves a test file's vi.mock and vi.hoisted statements into a
+// module that runs before the file's imports (see mocks.go). There vi.mock
+// is __mock, and __settleMocks then runs every factory, in order. A mocked
+// ES module takes its values through __gofrontOnMock; a CommonJS one reads
+// them through __gofrontMocked.
+
+const mocks = new Map(); // spec -> { factory, original, value, settled, setters }
+
+export function __mock(spec, factory, original) {
+  if (factory !== undefined && typeof factory !== "function")
+    throw new Error(
+      `vi.mock("${spec}"): the second argument must be a factory function`,
+    );
+  mocks.set(spec, {
+    factory,
+    original,
+    value: undefined,
+    settled: false,
+    setters: [],
+  });
+}
+
+// automock makes a mock of a module without a factory: its functions become
+// vi.fn(), the methods of its classes too, and so do those of its plain
+// objects (a Wails binding's service, say); other values stay.
+function automock(value, seen = new Map(), top = false) {
+  if (seen.has(value)) return seen.get(value);
+  if (typeof value === "function") {
+    const m = fn();
+    seen.set(value, m);
+    const proto = value.prototype;
+    if (proto && Object.getOwnPropertyNames(proto).length > 1) {
+      for (const k of Object.getOwnPropertyNames(proto)) {
+        const d = Object.getOwnPropertyDescriptor(proto, k);
+        if (k !== "constructor" && typeof d.value === "function")
+          m.prototype[k] = fn();
+      }
+    }
+    return m;
+  }
+  if (value === null || typeof value !== "object") return value;
+  const proto = Object.getPrototypeOf(value);
+  const isModule = value[Symbol.toStringTag] === "Module";
+  // The module itself is mocked whatever its prototype: esbuild gives a
+  // CommonJS module whose exports are a function one of Function's.
+  if (!top && !isModule && proto !== Object.prototype && proto !== null)
+    return value;
+  const out = {};
+  seen.set(value, out);
+  for (const k of Object.keys(value)) out[k] = automock(value[k], seen);
+  return out;
+}
+
+// __settleMocks runs every factory now, in order, where Vitest waits for the
+// first import of each: the mocks must be ready before the file's imports
+// run, and a bundle cannot stop between them.
+export async function __settleMocks() {
+  for (const [spec, m] of mocks) {
+    const value = m.factory
+      ? await m.factory(m.original)
+      : automock(await m.original(), new Map(), true);
+    if (value === null || typeof value !== "object")
+      throw new Error(
+        `vi.mock("${spec}"): the factory must return an object of the module's exports`,
+      );
+    m.value = value;
+    m.settled = true;
+    for (const set of m.setters) set(value);
+  }
+}
+
+// registered returns the mock of spec, which a module loaded before the
+// mocks module's vi.mock lines ran (through JSX in a factory, say) lacks.
+function registered(spec) {
+  const m = mocks.get(spec);
+  if (!m)
+    throw new Error(
+      `"${spec}" was loaded before vi.mock("${spec}") ran: a factory or vi.hoisted, or what they load, imports it`,
+    );
+  return m;
+}
+
+globalThis.__gofrontOnMock = (spec, set) => {
+  const m = registered(spec);
+  if (m.settled) set(m.value);
+  else m.setters.push(set);
+};
+
+// __gofrontMocked gives the exports of a mocked CommonJS module: the
+// factory's default, with the other names added to it, as a CommonJS module
+// that exports a function (or an object) and names beside it; without a
+// default, the factory's object.
+globalThis.__gofrontMocked = (spec) => {
+  const m = registered(spec);
+  if (!m.settled)
+    throw new Error(
+      `"${spec}" was loaded before its mock was ready: a factory, or a module one loads, imports it`,
+    );
+  const value = m.value;
+  const d = value.default;
+  if (
+    !Object.hasOwn(value, "default") ||
+    d === null ||
+    (typeof d !== "object" && typeof d !== "function")
+  )
+    return value;
+  for (const [k, v] of Object.entries(value))
+    if (k !== "default" && !Object.hasOwn(d, k)) d[k] = v;
+  return d;
+};
+
+function notHoisted(name) {
+  return () => {
+    throw new Error(
+      `vi.${name} works only at the top level of a test file, at the start of a line, where gofront moves it before the imports`,
+    );
+  };
+}
+
 export const vi = {
   fn,
   spyOn,
   isMockFunction: isMock,
+  // mock and hoisted are taken out of the file before it runs; calls left
+  // in it are not at its top level.
+  mock: notHoisted("mock"),
+  hoisted: (f) => f(),
+  // mocked only gives a value the types of a mock.
+  mocked: (v) => v,
   // restoreAllMocks undoes the spies, the last first, so that a spy on a
   // spy gives back the original.
   restoreAllMocks() {

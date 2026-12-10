@@ -154,6 +154,10 @@ declare module "gofront:test" {
     mockRestore(): void;
   }
 
+  type DeepMocked<T> = {
+    [K in keyof T]: T[K] extends Procedure ? Mock<T[K]> : DeepMocked<T[K]>;
+  };
+
   type Methods<O> = {
     [K in keyof O]-?: O[K] extends Procedure ? K : never;
   }[keyof O];
@@ -167,6 +171,24 @@ declare module "gofront:test" {
     ): O[K] extends Procedure ? Mock<O[K]> : never;
     isMockFunction(fn: unknown): fn is Mock;
     restoreAllMocks(): void;
+    /**
+     * Replaces the module at path, for every import of it in the test's
+     * bundle, with the object factory returns; without a factory, with its
+     * exports, functions (also class methods and those of plain objects)
+     * made vi.fn(). Write it at the start of a line at the top level of the
+     * file: it runs before the file's imports, so the factory can use only
+     * what vi.hoisted declares, and the real module through importOriginal.
+     */
+    mock(
+      path: string,
+      factory?: (
+        importOriginal: <M = Record<string, unknown>>() => Promise<M>,
+      ) => Awaitable<object>,
+    ): void;
+    /** Runs fn before the file's imports, with the mocks; write it as `const x = vi.hoisted(...)` at the top level. */
+    hoisted<T>(fn: () => T): T;
+    /** Gives a value of a mocked module the types of a mock. */
+    mocked<T>(item: T): T extends Procedure ? Mock<T> : DeepMocked<T>;
     /** Calls fn until it neither throws nor rejects, for up to timeout ms (1000 by default). */
     waitFor<T>(
       fn: () => Awaitable<T>,

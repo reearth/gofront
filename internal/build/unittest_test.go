@@ -155,6 +155,85 @@ describe("broken setup", () => {
   });
 });
 `)
+	// As in the templates: ES modules, which change how a default import
+	// of a mock reads.
+	writeFile(t, filepath.Join(dir, "package.json"), `{"type": "module"}`)
+	writeFile(t, filepath.Join(dir, "src/api.ts"), `
+export async function load() { return "real"; }
+export const name = "real";
+export const Service = { greet: (n: string) => "hello " + n };
+export default function hello() { return "hi"; }
+`)
+	writeFile(t, filepath.Join(dir, "node_modules/cjsfn/package.json"), `{"name": "cjsfn"}`)
+	writeFile(t, filepath.Join(dir, "node_modules/cjsfn/index.js"), `module.exports = function () { return "real"; }; module.exports.extra = "x";`)
+	writeFile(t, filepath.Join(dir, "src/cjs.test.ts"), `
+import { expect, test, vi } from "gofront:test";
+import cjsfn from "cjsfn";
+vi.mock("cjsfn", () => ({ default: vi.fn(() => "mock"), extra: "y" }));
+test("a CommonJS function", () => {
+  expect(cjsfn()).toBe("mock");
+  expect((cjsfn as unknown as { extra: string }).extra).toBe("y");
+});
+`)
+	writeFile(t, filepath.Join(dir, "src/cjsauto.test.ts"), `
+import { expect, test, vi } from "gofront:test";
+import cjsfn from "cjsfn";
+vi.mock("cjsfn");
+test("an automatic CommonJS function", () => {
+  expect(vi.isMockFunction(cjsfn)).toBe(true);
+  expect(cjsfn()).toBe(undefined);
+});
+`)
+	writeFile(t, filepath.Join(dir, "src/view.ts"), `
+import hello, { load, name, Service } from "./api";
+export async function show() { return (await load()) + " " + name + " " + hello() + " " + Service.greet("x"); }
+`)
+	// The test file keeps its tsconfig settings: JSX goes to tinyjsx.
+	writeFile(t, filepath.Join(dir, "tsconfig.json"), `{"compilerOptions": {"jsx": "react-jsx", "jsxImportSource": "tinyjsx"}}`)
+	writeFile(t, filepath.Join(dir, "node_modules/tinyjsx/jsx-runtime.js"), `export const jsx = (t) => t; export const jsxs = jsx;`)
+	writeFile(t, filepath.Join(dir, "src/mock.test.tsx"), `
+import { expect, test, vi } from "gofront:test";
+import { load } from "./api";
+import { show } from "./view";
+
+const re = /can't "[(]/;
+const {
+  calls,
+} = vi.hoisted(() => ({ calls: [] as string[] }));
+
+vi.mock("./api", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./api")>();
+  return {
+    ...real,
+    default: () => "mocked hi",
+    load: vi.fn(async () => {
+      calls.push("load");
+      return "mock";
+    }),
+  };
+});
+
+test("the app's modules see the mock", async () => {
+  expect(re.test("can't \"(")).toBe(true);
+  expect(<b>Don't</b>).toBe("b");
+  expect(await show()).toBe("mock real mocked hi hello x");
+  expect(calls).toEqual(["load"]);
+  vi.mocked(load).mockResolvedValue("again");
+  expect(await show()).toBe("again real mocked hi hello x");
+});
+`)
+	writeFile(t, filepath.Join(dir, "src/automock.test.ts"), `
+import { expect, test, vi } from "gofront:test";
+import { show } from "./view";
+import hello, { load, Service } from "./api";
+vi.mock("./api");
+test("functions become mocks", async () => {
+  expect(vi.isMockFunction(load)).toBe(true);
+  vi.mocked(hello).mockReturnValue("mocked");
+  vi.mocked(Service.greet).mockReturnValue("greeted");
+  expect(await show()).toBe("undefined real mocked greeted");
+});
+`)
 	writeFile(t, filepath.Join(dir, "src/other.spec.ts"), `import { test } from "@playwright/test"; test("x", async () => {});`)
 	files, err := FindUnitTests(dir)
 	if err != nil {
@@ -167,11 +246,15 @@ describe("broken setup", () => {
 	}
 	got := out.String()
 	t.Log(got)
-	if res.Passed != 9 || res.Failed != 4 || res.Skipped != 2 || res.FailedFiles != 2 {
-		t.Errorf("result = %+v, want 9 passed, 4 failed, 2 skipped, 2 failed files", *res)
+	if res.Passed != 13 || res.Failed != 4 || res.Skipped != 2 || res.FailedFiles != 2 {
+		t.Errorf("result = %+v, want 13 passed, 4 failed, 2 skipped, 2 failed files", *res)
 	}
 	for _, want := range []string{
 		"ok   src/pass.test.ts (5 tests, 1 skipped)",
+		"ok   src/mock.test.tsx (1 test)",
+		"ok   src/automock.test.ts (1 test)",
+		"ok   src/cjs.test.ts (1 test)",
+		"ok   src/cjsauto.test.ts (1 test)",
 		"✗ broken setup > nested > fails too",
 		"beforeAll failed: Error: no db",
 		"alert dialog dismissed: hi",
