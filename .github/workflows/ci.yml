@@ -79,5 +79,7 @@ jobs:
           fi
           (cd frontend && go tool gofront install --frozen && go tool gofront check && go tool gofront lint --reporter=github)
           export WAILS_EXP_USE_WAKE=1 CGO_ENABLED=0
+          # wails.yaml installs again without --frozen; the frozen install
+          # above has already checked the lock against package.json.
           go tool wails3 build -targets linux/amd64,windows/amd64,darwin/arm64
           ls -l bin
