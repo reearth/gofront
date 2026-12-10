@@ -331,13 +331,43 @@ npm と同等のロックファイルが生成される。
   受け付けるクライアントに gzip で返す。ファイルごとに最初のリクエストで一度だけ圧縮してメモリに持つ。
   標準ライブラリにない Brotli と zstd は、依存を増やさないために見送った。
 
+### Phase 6: Wails v3 によるデスクトップアプリ
+
+Wails のビルド（`wails3 build` / `wails3 dev`）を入口にし、その中のフロントエンドの工程を gofront が受け持つ。
+gofront の `build --target` に Wails を取り込む形にはしない。Wails はアプリのバンドル（.app、DMG、NSIS、MSIX、
+AppImage など）、署名、アップデーターまで持っていて、作り直す理由がないため。`wails3` も
+`go get -tool github.com/wailsapp/wails/v3/cmd/wails3` で入るので、Go SDK だけで済むことは変わらない。
+`wails3` と Wails のライブラリは同じモジュールなので、アプリの `go.mod` で Wails を上げれば両方そろって上がる。
+
+- `init --template wails`: Wails のプロジェクト（`main.go`、サービス、`wails.yaml`）と、gofront で動く
+  `frontend/`（React + TypeScript）を書き出し、`wails3` と gofront を tool に入れる。
+- `wails.yaml` の `frontend.install`、`build`、`dev` を `go tool gofront ...` にする。Wails はこれらを
+  `frontend/` で実行する。
+- `dev`: `wails3 dev` が予約したポートを `WAILS_VITE_PORT` で受け取り、そのポートで待ち受ける（実装済み）。
+- 型付きイベント: Wails の Vite プラグイン（`@wailsio/runtime/plugins/vite`）と同じことをする esbuild プラグイン。
+  なくても、型なしのイベントは使える。
+- 2026-12-10 に v3.1.0 で試した結果:
+  - `wails.yaml` で `wails3 dev` を動かすと、ウィンドウにページが出る。Go のサービス呼び出しとイベントも動き、
+    ページの編集でウィンドウが自動で再読み込みされる（`wails://` を通しても SSE が届く）。Go の編集では
+    Wails がアプリを作り直して再起動する。
+  - `wails3 build` で .app ができる。`CGO_ENABLED=0` を付けると、Wails が `purego` のバックエンドを選び、
+    C コンパイラなしで .app ができて起動する。
+- 制約:
+  - `wails.yaml` 形式は実験中で、`WAILS_EXP_USE_WAKE=1` が要る。Wails の標準（Taskfile 形式）では
+    `build/Taskfile.yml` の npm の部分を書き換える必要があり、`wails3 update build-assets` で戻るおそれがある。
+  - macOS と Linux の `purego` バックエンドも実験中。使わない場合は C コンパイラ（macOS は Xcode の
+    Command Line Tools）が要る。Linux では、どちらでも実行時に GTK と WebKitGTK が要る。
+  - Wails のライブラリと `wails3` で、アプリの `go.mod` の間接依存が多くなる（試したサンプルで 138 件）。
+
+**完了条件**: `init --template wails` で作ったプロジェクトで、Node.js なしに `wails3 dev` と `wails3 build`
+（`CGO_ENABLED=0`）が通り、macOS の .app と Windows の exe ができる。
+
 ### 後続フェーズ（IDEA の範囲）
 
-Phase 5 までの CLI 体系の上に、`build --target` を増やす形で追加する。
+Phase 6 までの CLI 体系の上に追加する。
 
 | 対象 | 技術 | 補足 |
 | --- | --- | --- |
-| デスクトップ | Wails v3 | フロントエンドビルドを gofront に置き換える |
 | エッジ | workers-go | デプロイ（Wrangler）の Node.js 依存は別課題 |
 | プラグイン | wazero | |
 | ローカル AI | ONNX Runtime / Python Sidecar | |

@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"flag"
+	"fmt"
 	"net"
 	"strconv"
 
@@ -26,6 +28,15 @@ func runDev(ctx context.Context, e *env, args []string) error {
 	if err := parseNoArgs(fs, args); err != nil {
 		return err
 	}
+	// wails3 dev runs the frontend's dev command with the port it has
+	// reserved and points the app's window at it, so that port is a must.
+	if v := e.getenv("WAILS_VITE_PORT"); v != "" && !flagSet(fs, "port") {
+		p, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("WAILS_VITE_PORT %q: %w", v, err)
+		}
+		*port, *strictPort = p, true
+	}
 	var goServer *build.GoServer
 	if *goPkg != "" {
 		goServer = &build.GoServer{Package: *goPkg, Stdout: e.stdout, Stderr: e.stderr}
@@ -43,4 +54,11 @@ func runDev(ctx context.Context, e *env, args []string) error {
 			e.logf("gofront dev server ready at %s (Ctrl-C to stop)", url)
 		},
 	})
+}
+
+// flagSet reports whether the flag name was given on the command line.
+func flagSet(fs *flag.FlagSet, name string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+	return set
 }
