@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/eukarya-inc/gofront/internal/build"
 	"github.com/eukarya-inc/gofront/internal/npm"
 	"github.com/eukarya-inc/gofront/internal/pkgjson"
 )
@@ -214,6 +215,9 @@ func resolveAndInstall(ctx context.Context, e *env, dir string, reg *npm.Registr
 	}
 	if len(res.Scripts) > 0 {
 		e.logf("note: install scripts never run (they need Node.js); skipped for %s", strings.Join(res.Scripts, ", "))
+	}
+	if err := build.WriteTestTypes(dir); err != nil {
+		return err
 	}
 	e.logf("installed in %s", time.Since(start).Round(time.Millisecond))
 	return nil

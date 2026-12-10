@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/eukarya-inc/gofront/internal/build"
 	"github.com/eukarya-inc/gofront/internal/npm"
 	"github.com/eukarya-inc/gofront/internal/tools"
 )
@@ -13,6 +14,15 @@ import (
 // runCheck type-checks with the native tsc of TypeScript 7. With no
 // arguments tsc reads tsconfig.json; any arguments go to tsc unchanged.
 func runCheck(ctx context.Context, e *env, args []string) error {
+	// The types of gofront:test come back if node_modules was replaced by
+	// other means since the last install.
+	dir, _, err := splitDirFlag(args)
+	if err != nil {
+		return err
+	}
+	if err := build.WriteTestTypes(dir); err != nil {
+		return err
+	}
 	return runTool(ctx, e, tools.TypeScript, nil, args)
 }
 

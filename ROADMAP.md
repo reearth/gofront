@@ -315,6 +315,8 @@ npm と同等のロックファイルが生成される。
 - `test`: `dist/` を `--target web` でビルドしてから `go test`（既定は `./...`）を実行する。E2E は公開パッケージ
   `github.com/eukarya-inc/gofront/e2e`（`Serve` と `Browser`）で、chromedp v0.24 の新しい API を使う。
   Chrome がなければ、素の `go test` ではスキップし、`gofront test` では失敗にする。
+  （Phase 7 で、`gofront test` はフロントエンドの単体テストだけを動かすように変えた。E2E は、ビルドしてから
+  `go test` で動かし、`CI` があれば失敗にする。）
 - 2 つ目の example `examples/fullstack`: Go の JSON API と React の Todo アプリ。distroless のイメージは約 8 MB。
   CI で、Node.js を PATH から外したまま install、check、lint、test（API テストと Chrome での E2E）、
   `go generate`、`go build`、`docker build` まで行う。react-pages にも E2E を足し、Pages の workflow で実行する。
@@ -379,7 +381,8 @@ AppImage など）、署名、アップデーターまで持っていて、作�
 - E2E: テンプレートの `tests/` に、アプリを Wails のサーバービルド（`-tags server`）で動かして headless Chrome で
   操作するテストを置く。Wails の公式ガイドが Playwright で勧めるのと同じ形を、Go だけでやる。そのために
   `e2e.ServeProgram`（Go のプログラムをビルドして空きポートで起動する）と `e2e.RequireBuilt`、
-  `gofront test -frontend frontend`（ページのフォルダとモジュールのフォルダが違うとき）を足した。
+  `gofront test -frontend frontend`（ページのフォルダとモジュールのフォルダが違うとき）を足した
+  （Phase 7 で `gofront test` が `go test` を動かさなくなり、`-frontend` は外した）。
   テストを別パッケージに置くのは、package main のテストバイナリ（デスクトップ用のビルド）を作らないため。
   `go test ./...` は package main もコンパイルするので、C コンパイラなしでは `-tags purego` を付ける。
 
@@ -389,17 +392,22 @@ Vitest のブラウザモードに近い形で、TypeScript の単体テスト�
 DOM をまねる（jsdom）のではなく、本物のブラウザで動かすので、Node.js なしで済み、ブラウザとの違いも出ない。
 
 - `gofront test` が、`*.test.ts(x)` と `*.spec.ts(x)` を見つけたら、esbuild でテストファイルごとにバンドルし、
-  Chrome のタブで一つずつ動かして結果を出す。そのあと、これまでどおり `go test` を動かす。
-  Chrome は E2E と同じものを使う。
+  Chrome のタブで一つずつ動かして結果を出す。Chrome は E2E と同じものを使う。
+- `gofront test` は単体テストだけを動かし、`go test` は動かさない（Vitest と同じく、フロントエンドのテストの
+  入口にする）。引数はファイルの絞り込み、`--timeout` はファイルごとの上限。E2E を含む Go のテストは、
+  ページをビルドしてから（`gofront build` か `go generate`）`go test` で動かす。
 - テストの API は `gofront:test` モジュールで渡す。Vitest の書き方に寄せる（`describe`、`test`／`it`、
   `beforeEach` などのフック、`expect` のよく使うマッチャー、`vi.fn` と `vi.spyOn`）。完全な互換は目指さない。
   フックはグローバルにも置き、Testing Library の自動の後片付けが動くようにする。
 - `userEvent`（`click`、`dblClick`、`hover`、`type`、`clear`、`keyboard`）は、ページの中で DOM のイベントを
   作るのではなく、gofront が Chrome DevTools Protocol で本物の入力として送る（Vitest のブラウザモードの
   provider と同じ考え方）。
-- 型は、テンプレートの `src/gofront-test.d.ts` で渡す。
+- 型は、`gofront install`（と `add`、`check`）が `node_modules/@types/gofront__test` に書き、テンプレートの
+  tsconfig.json が `"types": ["gofront__test"]` で読み込む（TypeScript 6 からは `types` の既定が空で、
+  `@types` の下を自動では読まない）。tsc でもエディタでも効き、`src/` にファイルは増えない。install の
+  prune はこのパッケージを残す。
 - テンプレートに、アプリのコンポーネントを描画してクリックするテストを置く。
-- 後回し: ウォッチモード、ファイルやテスト名での絞り込み、`vi.mock`（モジュールの差し替え）、偽のタイマー、
+- 後回し: ウォッチモード、テスト名での絞り込み、`vi.mock`（モジュールの差し替え）、偽のタイマー、
   スナップショット、カバレッジ、ソースマップでのエラー位置の表示。
 
 **完了条件**: `init` で作ったプロジェクトで、Node.js なしに `gofront test` がコンポーネントのテストを
@@ -412,8 +420,9 @@ Chrome で動かし、失敗したテストを名前とメッセージで示す�
   `public/` もルートで配る。`import.meta.env.MODE` は `test`。
 - 出力は `go test` に寄せる。通ったファイルは1行、失敗したファイルはテスト名とメッセージとコンソール出力。
   スタックトレースはバンドルの位置しか指さないので出さない。読み込みで投げたファイルや、終わらないファイルも
-  失敗として出す。単体テストが失敗しても `go test` は動かし、最後に失敗を返す。Go のパッケージがない
-  プロジェクト（`react` テンプレート）では `go test` を飛ばす。
+  失敗として出す。ビルドできないファイル（Playwright の `*.spec.ts` など）は、そのファイルだけ失敗にする。
+- E2E の `e2e` パッケージは、Chrome やビルド済みのページがないとき、`CI`（または `GOFRONT_E2E=1`）があれば
+  失敗にし、なければスキップする。以前は `gofront test` が付ける `GOFRONT_TEST=1` で決めていた。
 - `userEvent` は、ページがバインディング（`Runtime.addBinding`）で gofront に頼み、gofront が
   `Input.dispatchMouseEvent` などで送る。イベントの `isTrusted` は true になる。
 - React は、ページがテスト環境だと宣言すると（`IS_REACT_ACT_ENVIRONMENT`）、`act()` の外の更新を警告する。
@@ -421,7 +430,7 @@ Chrome で動かし、失敗したテストを名前とメッセージで示す�
   Testing Library は読み込み時に宣言するので、`userEvent` の間だけ宣言を外す（vitest-browser-react と同じ）。
   Testing Library の `render`、`screen` と自動の後片付けが動くことを確かめた。
 - テンプレート: `react` はボタンのクリック、`fullstack` は `fetch` を `vi.spyOn` で差し替えて API の結果と
-  エラーを確かめる。`wails` は型だけを置く（バインディングの差し替えに `vi.mock` が要るため）。
+  エラーを確かめる。`wails` には置かない（バインディングの差し替えに `vi.mock` が要るため）。
   examples の `react-pages`（ルーティング）と `fullstack`（Todo の追加・完了・削除）にもテストを置き、CI で動かす。
 
 ### 後続フェーズ（IDEA の範囲）

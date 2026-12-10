@@ -56,10 +56,10 @@ as they are, and the output goes to `dist/`.
 | `gofront check [tsc args]` | Type-check with TypeScript 7 (`typescript@7` or later in devDependencies) |
 | `gofront lint [biome args]` | Run `biome check`: lint rules, formatting and import order, without writing. `--write` applies safe fixes |
 | `gofront fmt [biome args]` | Format and sort imports in place (`biome check --write --linter-enabled=false`) |
-| `gofront test [-frontend dir] [go test args]` | Build the app into its `dist/` (as `--target web`; `-frontend` names the folder of `index.html` when it is not the project folder), run the [unit tests](#unit-tests) in headless Chrome, and run `go test` (`./...` by default; skipped when there are no Go packages), for end-to-end tests |
+| `gofront test [--timeout 5m] [file filters]` | Run the [unit tests](#unit-tests) in headless Chrome; arguments pick the files whose paths contain them. Go tests, [end-to-end tests](#end-to-end-tests) among them, run with `go test` |
 
 Every command takes `-C <dir>` to run in another directory (for `init`, the
-directory a relative `dir` is relative to). `check`, `lint`, `fmt` and `test`
+directory a relative `dir` is relative to). `check`, `lint` and `fmt`
 take it only as the first argument and pass the rest to the tool, exiting
 with the tool's exit code.
 
@@ -143,7 +143,7 @@ CGO_ENABLED=0 go tool wails3 build -targets darwin/arm64,windows/amd64,linux/amd
   generated event types, the runtime loads them.
 - `tests/` has an end-to-end test that runs the app as Wails's server build (`-tags server`)
   with `e2e.ServeProgram` and clicks through the bindings to Go in headless Chrome:
-  `go tool gofront test -frontend frontend -tags purego ./...`.
+  `go tool gofront build -C frontend --target web`, then `go test -tags purego ./...`.
 - With `CGO_ENABLED=0`, Wails builds macOS and Linux apps with its experimental `purego`
   backend, so no C compiler is needed. Linux still needs GTK 4 and WebKitGTK 6 to run the app.
 
@@ -165,15 +165,17 @@ func TestTodos(t *testing.T) {
 }
 ```
 
-`go tool gofront test` builds `dist/` (with base `/`, replacing what is there)
-and runs `go test`. Chrome or Chromium must be installed (`GOFRONT_CHROME`
-names another binary). Without Chrome, or with the frontend not built, plain
-`go test` skips these tests and `gofront test` fails them.
+Build the frontend first, with base `/` as the tests serve it at the root:
+`go tool gofront build && go test ./...`, or `go generate && go test ./...` for a
+Go server whose `//go:generate` builds it. Chrome or Chromium must be installed
+(`GOFRONT_CHROME` names another binary). Without Chrome or the built frontend,
+these tests are skipped, and fail when `CI` is set (or `GOFRONT_E2E=1`), so that
+a CI run cannot pass without them.
 
 ## Unit tests
 
 `gofront test` runs the files `*.test.ts(x)` and `*.spec.ts(x)` (or `.js`, `.jsx`,
-`.mts`, `.mjs`) of the frontend folder, outside `node_modules/` and `dist/`, in headless Chrome,
+`.mts`, `.mjs`) of the project, outside `node_modules/`, `dist/` and hidden folders, in headless Chrome,
 as Vitest's browser mode does: each file is bundled with esbuild and runs in its
 own page, so components render into a real DOM with real CSS. Tests import their
 API from `gofront:test`, which follows Vitest:
@@ -211,16 +213,19 @@ test("counts clicks", async () => {
   that finished. Dialogs (`alert`, `confirm`) are dismissed. The page's URL is
   `/__gofront__/t0.html` and the like; a router test sets its own with
   `history.replaceState`.
-- A file that does not build fails alone, and `go test` runs whatever the unit
-  tests do. Other runners' files with these names, such as Playwright's
-  `*.spec.ts`, are picked up too; keep them out of the frontend folder.
+- A file that does not build fails alone. Other runners' files with these
+  names, such as Playwright's `*.spec.ts`, are picked up too; keep them out of
+  the frontend folder.
 - Render with `flushSync` from `react-dom`, as above, or with Testing Library
   (`gofront add -D @testing-library/react @testing-library/dom`), whose `render`
   and `screen` work as under Vitest. A bare `act()` makes React warn that the page
   is not a test environment.
-- The types are in `src/gofront-test.d.ts`, which `init` writes; copy it from a
-  template into a project made before.
-- Not yet: watch mode, picking files or tests to run, `vi.mock`, fake timers,
+- `gofront install` (and `add`, `check`) writes the types of `gofront:test` to
+  `node_modules/@types/gofront__test`. The templates' tsconfig.json lists them
+  in `"types": ["gofront__test"]` (TypeScript 6 and later load no `@types`
+  package unless it is listed). In a project made before, delete
+  `src/gofront-test.d.ts` and add `"gofront__test"` to `compilerOptions.types`.
+- Not yet: watch mode, picking tests by name, `vi.mock`, fake timers,
   snapshots, coverage and source locations in errors.
 
 ### npm compatibility

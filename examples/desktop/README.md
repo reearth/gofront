@@ -19,21 +19,19 @@ CGO_ENABLED=0 go tool wails3 build     # the same without a C compiler (experime
 ```sh
 go tool gofront check    # type-check (TypeScript 7)
 go tool gofront lint     # lint and check formatting (Biome); fmt formats
+go tool gofront test     # unit tests (src/*.test.tsx, when you add some) in headless Chrome
 go tool gofront add <package>
 ```
 
 `tests/` has an end-to-end test: it runs the app as Wails's server build
 (`-tags server`, the window's content over HTTP) and drives it in headless
-Chrome, so a click goes through the bindings to the Go service. Run it from
-the top folder, which builds the page first:
+Chrome, so a click goes through the bindings to the Go service. Build the
+page, then run it from the top folder:
 
 ```sh
-go tool gofront test -frontend frontend -tags purego ./...
+go tool gofront build -C frontend --target web
+go test -tags purego ./...
 ```
-
-The same command runs the page's unit tests, `frontend/src/*.test.tsx`, in
-headless Chrome before go test; tests import their API from `gofront:test`
-(types in `frontend/src/gofront-test.d.ts`).
 
 `-tags purego` lets go test compile the app's own package (and its unit
 tests, when you add some) without a C compiler, as `CGO_ENABLED=0` does for

@@ -14,10 +14,12 @@
 //		...
 //	}
 //
-// "go tool gofront test" builds the frontend first and then runs go test.
-// Chrome or Chromium must be installed; GOFRONT_CHROME names the binary when
-// it is not in a usual place. Without Chrome, tests are skipped under plain
-// go test and fail under gofront test, which sets GOFRONT_TEST=1.
+// Build the frontend before go test: "go tool gofront build", or go generate
+// for a Go server that embeds it. Chrome or Chromium must be installed;
+// GOFRONT_CHROME names the binary when it is not in a usual place. Without
+// Chrome or the built frontend, the tests are skipped, and fail when CI is
+// set (as CI services set it) or GOFRONT_E2E=1, so that a CI run does not
+// pass without them.
 package e2e
 
 import (
@@ -31,6 +33,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -49,8 +52,7 @@ var Timeout = 2 * time.Minute
 //
 // When h serves a frontend that is not built yet (web.Handler's 503), the
 // test stops at once, rather than waiting for page elements that never
-// come: skipped under plain go test, failed under gofront test, which
-// builds first.
+// come: skipped, or failed in CI (see the package documentation).
 func Serve(t testing.TB, h http.Handler) string {
 	t.Helper()
 	srv := httptest.NewServer(h)
@@ -58,7 +60,7 @@ func Serve(t testing.TB, h http.Handler) string {
 	if res, err := http.Get(srv.URL + "/"); err == nil {
 		res.Body.Close()
 		if res.Header.Get(web.NotBuiltHeader) != "" {
-			stop(t, "the frontend is not built: run \"go tool gofront test\" (with -frontend when the page is in a subfolder), which builds it first")
+			stop(t, "the frontend is not built: run \"go tool gofront build\" (or go generate) first")
 		}
 	}
 	return srv.URL
@@ -144,7 +146,7 @@ func ServeProgram(t testing.TB, pkg, portEnv string, buildFlags ...string) strin
 		if err == nil {
 			res.Body.Close()
 			if res.Header.Get(web.NotBuiltHeader) != "" || res.StatusCode == http.StatusNotFound {
-				stop(t, "the frontend is not built: run \"go tool gofront test\" (with -frontend when the page is in a subfolder), which builds it first")
+				stop(t, "the frontend is not built: run \"go tool gofront build\" (or go generate) first")
 			}
 			return url
 		}
@@ -200,17 +202,30 @@ func (w *logWriter) close() {
 func RequireBuilt(t testing.TB, path string) {
 	t.Helper()
 	if _, err := os.Stat(path); err != nil {
-		stop(t, "the frontend is not built ("+path+" is missing): run \"go tool gofront test\" (with -frontend when the page is in a subfolder), which builds it first")
+		stop(t, "the frontend is not built ("+path+" is missing): run \"go tool gofront build\" (or go generate) first")
 	}
 }
 
-// stop skips the test, or fails it under gofront test.
+// stop skips the test, or fails it in CI.
 func stop(t testing.TB, msg string) {
 	t.Helper()
-	if os.Getenv("GOFRONT_TEST") == "1" {
+	if strict() {
 		t.Fatal(msg)
 	}
 	t.Skip(msg)
+}
+
+// strict tells whether a test that cannot run must fail: with GOFRONT_E2E=1,
+// or CI set to anything but false (GOFRONT_E2E=0 overrides it).
+func strict() bool {
+	switch os.Getenv("GOFRONT_E2E") {
+	case "1":
+		return true
+	case "0":
+		return false
+	}
+	ci := os.Getenv("CI")
+	return ci != "" && !strings.EqualFold(ci, "false") && ci != "0"
 }
 
 // Browser starts headless Chrome for the test and returns a chromedp context

@@ -49,6 +49,7 @@ jobs:
           go tool gofront lint --reporter=github
           go tool gofront test
           go generate ./...
+          go test ./...
           go build -o "$RUNNER_TEMP/fullstack" .
       - name: Build the container image
         working-directory: .
@@ -77,8 +78,9 @@ jobs:
             echo "::error::Node.js is still on PATH; this build would not prove anything"
             exit 1
           fi
-          (cd frontend && go tool gofront install --frozen && go tool gofront check && go tool gofront lint --reporter=github)
-          go tool gofront test -frontend frontend -tags purego ./...
+          (cd frontend && go tool gofront install --frozen && go tool gofront check && go tool gofront lint --reporter=github && go tool gofront test)
+          go tool gofront build -C frontend --target web
+          go test -tags purego ./...
           export WAILS_EXP_USE_WAKE=1 CGO_ENABLED=0
           # wails.yaml installs again without --frozen; the frozen install
           # above has already checked the lock against package.json.

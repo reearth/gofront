@@ -145,6 +145,7 @@ func TestPrune(t *testing.T) {
 		"node_modules/@empty/gone/package.json",
 		"node_modules/keep/node_modules/nested-gone/package.json",
 		"node_modules/.cache/x",
+		"node_modules/@types/gofront__test/index.d.ts",
 		"node_modules/bundler/node_modules/inside/package.json",
 		"packages/mine/package.json",
 	} {
@@ -186,7 +187,8 @@ func TestPrune(t *testing.T) {
 		t.Errorf("removed = %v, want %v", removed, want)
 	}
 	for _, p := range []string{"node_modules/keep", "node_modules/@scope/keep", "node_modules/.cache/x", "node_modules/.bin/keep",
-		"node_modules/bundler/node_modules/inside", "packages/mine/package.json", "node_modules/@linked"} {
+		"node_modules/bundler/node_modules/inside", "packages/mine/package.json", "node_modules/@linked",
+		"node_modules/@types/gofront__test/index.d.ts"} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
 			t.Errorf("%s was removed", p)
 		}

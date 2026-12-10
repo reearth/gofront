@@ -1,5 +1,5 @@
-// End-to-end tests of the example in headless Chrome. Run them with
-// "go tool gofront test", which builds dist/ first.
+// End-to-end tests of the example in headless Chrome. Build dist/ first:
+// "go tool gofront build && go test ./...".
 package app_test
 
 import (

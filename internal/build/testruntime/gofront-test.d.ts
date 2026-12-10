@@ -1,5 +1,6 @@
 // Types for "gofront:test", the module that unit tests import. gofront test
-// runs each *.test.ts(x) file in its own page of headless Chrome.
+// runs each *.test.ts(x) file in its own page of headless Chrome. gofront
+// install writes this file; do not edit it.
 
 declare module "gofront:test" {
   type Awaitable<T> = T | Promise<T>;

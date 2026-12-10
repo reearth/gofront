@@ -7,7 +7,8 @@ A Go API and a React + TypeScript page, served by one binary, made with
 go tool gofront dev --go . --proxy /api   # page on localhost:5173; /api goes to the Go server
 go tool gofront check                     # type-check (TypeScript 7)
 go tool gofront lint                      # lint and check formatting (Biome); fmt formats
-go tool gofront test                      # src/*.test.tsx in headless Chrome, then go test
+go tool gofront test                      # unit tests (src/*.test.tsx) in headless Chrome
+go generate && go test ./...              # build the page, then the Go tests (API and end-to-end)
 go tool gofront add <package>
 ```
 

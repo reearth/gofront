@@ -14,4 +14,5 @@ go tool gofront add <package>
 
 `src/App.test.tsx` is a unit test: `gofront test` runs it in headless Chrome
 (Chrome or Chromium must be installed). Tests import their API from
-`gofront:test`, in the style of Vitest; `src/gofront-test.d.ts` has its types.
+`gofront:test`, in the style of Vitest; `gofront install` puts its types in
+`node_modules/@types/gofront__test`, which tsconfig.json lists in `types`.

@@ -60,6 +60,10 @@ jobs:
           go tool gofront check
           go tool gofront lint --reporter=github
           go tool gofront test
+          # The end-to-end tests serve dist/ at the root: build it for them,
+          # then again for the site.
+          go tool gofront build
+          go test ./...
           go tool gofront build --base "$BASE_PATH/" --spa-fallback
 
       - if: github.event_name != 'pull_request'

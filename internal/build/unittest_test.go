@@ -219,28 +219,21 @@ func TestTrimStack(t *testing.T) {
 	}
 }
 
-// TestTestTypes keeps the templates' copies of the gofront:test types the
-// same as the one here.
-func TestTestTypes(t *testing.T) {
-	want, err := os.ReadFile("testruntime/gofront-test.d.ts")
-	if err != nil {
+func TestWriteTestTypes(t *testing.T) {
+	dir := t.TempDir()
+	if err := WriteTestTypes(dir); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{
-		"../scaffold/templates/react/src/gofront-test.d.ts",
-		"../scaffold/templates/wails/frontend/src/gofront-test.d.ts",
-		"../../examples/react-pages/src/gofront-test.d.ts",
-		"../../examples/fullstack/src/gofront-test.d.ts",
-		"../../examples/desktop/frontend/src/gofront-test.d.ts",
-	} {
-		got, err := os.ReadFile(p)
-		if err != nil {
-			t.Error(err)
-			continue
-		}
-		if string(got) != string(want) {
-			t.Errorf("%s differs from testruntime/gofront-test.d.ts", p)
-		}
+	if _, err := os.Stat(filepath.Join(dir, "node_modules")); err == nil {
+		t.Error("WriteTestTypes made node_modules")
+	}
+	writeFile(t, filepath.Join(dir, "node_modules/.package-lock.json"), "{}")
+	if err := WriteTestTypes(dir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "node_modules/@types/gofront__test/index.d.ts"))
+	if err != nil || !strings.Contains(string(got), `declare module "gofront:test"`) {
+		t.Errorf("index.d.ts = %.80q, %v", got, err)
 	}
 }
 

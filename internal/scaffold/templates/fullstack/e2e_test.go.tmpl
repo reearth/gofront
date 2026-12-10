@@ -8,8 +8,8 @@ import (
 )
 
 // TestPage drives the page in headless Chrome against the real handler: the
-// embedded build and the API together. Run it with "go tool gofront test",
-// which builds the page first.
+// embedded build and the API together. Build the page first:
+// "go generate && go test ./...".
 func TestPage(t *testing.T) {
 	url := e2e.Serve(t, newHandler())
 	ctx := e2e.Browser(t)

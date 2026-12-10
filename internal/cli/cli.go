@@ -46,7 +46,7 @@ func init() {
 		{"check", "type-check with TypeScript 7 (native tsc from node_modules)", runCheck},
 		{"lint", "check lint rules and formatting with Biome", runLint},
 		{"fmt", "format and sort imports with Biome", runFmt},
-		{"test", "build the app and run go test, with end-to-end tests in headless Chrome", runTest},
+		{"test", "run the frontend's unit tests in headless Chrome", runTest},
 		{"version", "print the gofront version", runVersion},
 	}
 }

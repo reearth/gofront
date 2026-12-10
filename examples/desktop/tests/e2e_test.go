@@ -1,9 +1,10 @@
 // Package tests drives the app in headless Chrome: the page, the bindings
-// and the Go services together. Run it with
+// and the Go services together. Build the page first:
 //
-//	go tool gofront test -frontend frontend -tags purego ./...
+//	go tool gofront build -C frontend --target web
+//	go test -tags purego ./...
 //
-// which builds the page first. It runs the app as Wails's server build
+// It runs the app as Wails's server build
 // (-tags server), which serves the window's content over HTTP, so neither a
 // window nor a C compiler is needed. It lives in its own package so that it
 // is not a test of package main, whose test binary would be the desktop

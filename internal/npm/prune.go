@@ -81,8 +81,12 @@ func prune(dir string, lf *Lockfile) ([]string, error) {
 		}
 		return pruneBin(filepath.Join(modules, ".bin"))
 	}
-	return removed, walk("node_modules", func(string) bool { return false })
+	return removed, walk("node_modules", func(name string) bool { return name == TestTypesPackage })
 }
+
+// TestTypesPackage is where gofront writes the types of its gofront:test
+// module, in node_modules; no lockfile lists it, and pruning leaves it.
+const TestTypesPackage = "@types/gofront__test"
 
 // bundled returns the test for the dependencies the package in pkgDir ships
 // inside its tarball (bundleDependencies: a list, or true for all).

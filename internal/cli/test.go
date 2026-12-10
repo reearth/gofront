@@ -4,117 +4,91 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/eukarya-inc/gofront/internal/build"
-	"github.com/eukarya-inc/gofront/internal/tools"
 )
 
-// runTest builds the frontend as for --target web, so that tests see the
-// current app both in dist/ and through //go:embed, runs the frontend's unit
-// tests in headless Chrome, and then runs go test with the remaining
-// arguments (./... without any). GOFRONT_TEST=1 tells
-// the e2e package to fail rather than skip when Chrome is missing.
-//
-// The build is always dist/ with base / (the tests serve it at the root), so
-// it replaces a static build there and does not test another --base; a
-// deploy builds again with its own flags. ./... also walks node_modules/,
-// which go does not skip; npm packages do not ship Go files in practice.
+// runTest runs the frontend's unit tests in headless Chrome, as Vitest's
+// browser mode does: the files *.test.ts(x) and *.spec.ts(x) of the project.
+// Arguments pick the files whose paths contain any of them. Go tests,
+// end-to-end tests with the e2e package among them, run with go test.
 func runTest(ctx context.Context, e *env, args []string) error {
-	dir, page, rest, err := splitTestFlags(args)
+	fs, dir := newFlags("test", "[file filters]", e)
+	timeout := fs.Duration("timeout", 5*time.Minute, "fail a test `file` that runs longer (each test has its own timeout too)")
+	fs.Usage = func() {
+		fmt.Fprint(e.stderr, `Usage: gofront test [flags] [file filters]
+
+Runs the unit tests of the frontend in headless Chrome: the files
+*.test.ts(x) and *.spec.ts(x) (or .js, .jsx, .mts, .mjs) outside
+node_modules, dist and hidden folders. Each file runs in its own page and
+imports describe, test, expect, vi and userEvent from "gofront:test".
+Arguments run only the files whose paths contain one of them.
+
+Chrome or Chromium must be installed; GOFRONT_CHROME names its binary when it
+is not in a usual place. With CI set, a file that uses .only fails.
+
+Flags:
+`)
+		fs.PrintDefaults()
+	}
+	filters, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	if len(rest) > 0 && (rest[0] == "-h" || rest[0] == "-help" || rest[0] == "--help") {
-		fmt.Fprint(e.stderr, `usage: gofront test [-C dir] [-frontend dir] [go test flags and packages]
+	if *timeout < 0 {
+		return fmt.Errorf("%w: --timeout must not be negative", errUsage)
+	}
 
-Builds the frontend into its dist/ (as build --target web, with base /),
-runs its unit tests in headless Chrome, and runs go test, by default on
-./... . -frontend names the folder of index.html inside the project, such as
-frontend for a Wails app; go test still runs in the project.
-
-Unit tests are the files *.test.ts(x) and *.spec.ts(x) (or .js, .jsx) under
-the frontend folder, outside node_modules and dist. Each runs in its own
-page; they import describe, test, expect, vi and userEvent from
-"gofront:test". Write end-to-end tests in Go with the package
-github.com/eukarya-inc/gofront/e2e. Both need Chrome or Chromium
-(GOFRONT_CHROME names its binary when it is not in a usual place).
-`)
+	all, err := build.FindUnitTests(*dir)
+	if err != nil {
+		return err
+	}
+	files := filterFiles(all, filters)
+	switch {
+	case len(filters) > 0 && len(files) == 0:
+		return fmt.Errorf("no test file matches %s", strings.Join(filters, ", "))
+	case len(files) == 0:
+		e.logf("no test files (*.test.ts(x) or *.spec.ts(x))")
 		return nil
 	}
-	start := time.Now()
-	if _, err := build.Build(build.Options{Dir: page, Target: build.TargetWeb, Minify: true, Env: e.environ()}); err != nil {
-		return err
-	}
-	e.logf("built in %s", time.Since(start).Round(time.Millisecond))
 
-	// The unit tests fail the command but do not stop go test, even when
-	// they cannot run (no Chrome), so that one run shows both.
-	var unitErr error
-	files, err := build.FindUnitTests(page)
+	res, err := build.RunUnitTests(ctx, build.UnitOptions{
+		Dir:     *dir,
+		Files:   files,
+		Env:     e.environ(),
+		Stdout:  e.stdout,
+		Timeout: *timeout,
+		CI:      isCI(e.environ()),
+	})
 	if err != nil {
 		return err
 	}
-	if len(files) > 0 {
-		res, err := build.RunUnitTests(ctx, build.UnitOptions{Dir: page, Files: files, Env: e.environ(), Stdout: e.stdout, CI: isCI(e.environ())})
-		switch {
-		case ctx.Err() != nil:
-			return ctx.Err()
-		case err != nil:
-			e.logf("frontend tests: %v", err)
-			unitErr = errors.New("frontend tests did not run")
-		case !res.OK():
-			unitErr = errors.New("frontend tests failed")
-		}
+	if !res.OK() {
+		return errors.New("tests failed")
 	}
-
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		return fmt.Errorf("go not found on PATH: %w", err)
-	}
-	if len(rest) == 0 {
-		// A frontend-only project has a go.mod for gofront and no packages,
-		// and go test ./... fails on that.
-		if !hasGoPackages(dir, goBin) {
-			e.logf("no Go packages: skipped go test")
-			return unitErr
-		}
-		rest = []string{"./..."}
-	}
-	env := append(e.environ(), "GOFRONT_TEST=1")
-	if err := tools.RunEnv(dir, goBin, append([]string{"test"}, rest...), env, os.Stdin, e.stdout, e.stderr); err != nil {
-		return err
-	}
-	return unitErr
+	return nil
 }
 
-// splitTestFlags takes -C and -frontend, in either order, off the front of
-// args and returns the project folder, the folder of index.html and the
-// arguments for go test. -frontend names the folder of index.html relative
-// to -C, for projects such as Wails apps that keep the page in frontend/ and
-// the Go module at the top.
-func splitTestFlags(args []string) (dir, page string, rest []string, err error) {
-	dir, front, rest := ".", ".", args
-	for {
-		before := len(rest)
-		if dir, rest, err = splitLeadingFlag(rest, "C", dir); err != nil {
-			return "", "", nil, err
-		}
-		if front, rest, err = splitLeadingFlag(rest, "frontend", front); err != nil {
-			return "", "", nil, err
-		}
-		if len(rest) == before {
-			break
+// filterFiles keeps the files whose paths (relative to -C, slash-separated)
+// contain one of filters, written either way and with or without "./".
+// No filters keep all.
+func filterFiles(files, filters []string) []string {
+	if len(filters) == 0 {
+		return files
+	}
+	var keep []string
+	for _, f := range files {
+		for _, want := range filters {
+			want = strings.TrimPrefix(strings.ReplaceAll(want, `\`, "/"), "./")
+			if strings.Contains(f, want) {
+				keep = append(keep, f)
+				break
+			}
 		}
 	}
-	if filepath.IsAbs(front) {
-		return dir, front, rest, nil
-	}
-	return dir, filepath.Join(dir, front), rest, nil
+	return keep
 }
 
 // isCI tells whether CI is set to something other than false, as CI
@@ -122,17 +96,8 @@ func splitTestFlags(args []string) (dir, page string, rest []string, err error) 
 func isCI(environ []string) bool {
 	for _, kv := range environ {
 		if v, ok := strings.CutPrefix(kv, "CI="); ok {
-			return v != "" && v != "false" && v != "0"
+			return v != "" && !strings.EqualFold(v, "false") && v != "0"
 		}
 	}
 	return false
-}
-
-// hasGoPackages tells whether ./... names any package in dir. -find skips
-// loading imports; on an error, go test runs and reports it.
-func hasGoPackages(dir, goBin string) bool {
-	cmd := exec.Command(goBin, "list", "-find", "-e", "./...")
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	return err != nil || strings.TrimSpace(string(out)) != ""
 }

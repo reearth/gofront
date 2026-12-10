@@ -27,7 +27,8 @@ so a restart empties the list.
 ```sh
 go tool gofront check   # TypeScript 7
 go tool gofront lint    # Biome
-go tool gofront test    # builds dist/, then go test: the API test and an end-to-end test in headless Chrome
+go tool gofront test    # unit tests (src/App.test.tsx) in headless Chrome
+go generate ./... && go test ./...   # builds dist/, then the API test and an end-to-end test
 ```
 
 ## Container image

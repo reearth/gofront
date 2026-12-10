@@ -31,7 +31,7 @@ func TestBrowser(t *testing.T) {
 }
 
 func TestServeNotBuilt(t *testing.T) {
-	t.Setenv("GOFRONT_TEST", "")
+	t.Setenv("GOFRONT_E2E", "0")
 	skipped := false
 	t.Run("unbuilt", func(t *testing.T) {
 		defer func() { skipped = t.Skipped() }()
@@ -56,7 +56,7 @@ func TestServeProgram(t *testing.T) {
 		t.Errorf("text = %q", text)
 	}
 
-	t.Setenv("GOFRONT_TEST", "")
+	t.Setenv("GOFRONT_E2E", "0")
 	t.Setenv("APP_UNBUILT", "1")
 	skipped := false
 	t.Run("unbuilt", func(t *testing.T) {

@@ -15,8 +15,9 @@ go tool gofront build --base /gofront/ --spa-fallback
 - `--spa-fallback` writes `404.html` too, so that reloading a client-side route
   such as `/gofront/stack/esbuild` still loads the app.
 
-`go tool gofront test` builds the app and runs `e2e_test.go`, which clicks
-through it in headless Chrome.
+`go tool gofront test` runs `src/App.test.tsx` in headless Chrome. After
+`go tool gofront build`, `go test ./...` runs `e2e_test.go`, which clicks
+through the built app.
 
 The Pages workflow runs `check`, `lint` and `test` before `build`, so a type
 error, a lint violation or a broken page stops the deploy.

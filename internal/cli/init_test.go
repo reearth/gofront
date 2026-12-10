@@ -3,7 +3,6 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -40,24 +39,21 @@ func TestImportPath(t *testing.T) {
 	}
 }
 
-func TestSplitTestFlags(t *testing.T) {
-	abs, _ := filepath.Abs("x")
+func TestFilterFiles(t *testing.T) {
+	files := []string{"src/App.test.tsx", "src/lib/sum.test.ts", "src/other.spec.ts"}
 	for _, c := range []struct {
-		args            []string
-		dir, page, rest string
+		filters []string
+		want    int
 	}{
-		{nil, ".", ".", ""},
-		{[]string{"-C", "proj", "-frontend", "frontend", "-run", "X"}, "proj", filepath.Join("proj", "frontend"), "-run X"},
-		{[]string{"-frontend=frontend", "-C=proj", "./..."}, "proj", filepath.Join("proj", "frontend"), "./..."},
-		{[]string{"-frontend", abs}, ".", abs, ""},
-		{[]string{"-v"}, ".", ".", "-v"},
+		{nil, 3},
+		{[]string{"App"}, 1},
+		{[]string{"./src/lib/"}, 1},
+		{[]string{`src\lib\sum`}, 1},
+		{[]string{"App", "spec"}, 2},
+		{[]string{"nothing"}, 0},
 	} {
-		dir, page, rest, err := splitTestFlags(c.args)
-		if err != nil || dir != c.dir || page != c.page || strings.Join(rest, " ") != c.rest {
-			t.Errorf("splitTestFlags(%q) = %s %s %q %v", c.args, dir, page, rest, err)
+		if got := filterFiles(files, c.filters); len(got) != c.want {
+			t.Errorf("filterFiles(%q) = %q, want %d files", c.filters, got, c.want)
 		}
-	}
-	if _, _, _, err := splitTestFlags([]string{"-frontend"}); err == nil {
-		t.Error("-frontend without a value accepted")
 	}
 }
