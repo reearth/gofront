@@ -162,7 +162,9 @@ declare module "gofront:test" {
     [K in keyof O]-?: O[K] extends Procedure ? K : never;
   }[keyof O];
 
-  export const vi: {
+  export const vi: VI;
+
+  interface VI {
     fn<T extends Procedure = Procedure>(impl?: T): Mock<T>;
     /** Replaces obj[key] with a mock that calls the original, until mockRestore or restoreAllMocks. */
     spyOn<O extends object, K extends Methods<O>>(
@@ -170,6 +172,31 @@ declare module "gofront:test" {
       key: K,
     ): O[K] extends Procedure ? Mock<O[K]> : never;
     isMockFunction(fn: unknown): fn is Mock;
+    /**
+     * Replaces setTimeout, setInterval, their clear functions and Date with
+     * a clock that moves only when the test moves it (advanceTimersByTime,
+     * runAllTimers and the like). requestAnimationFrame, queueMicrotask and
+     * performance stay real. now sets the clock's start.
+     */
+    useFakeTimers(options?: { now?: number | Date }): VI;
+    useRealTimers(): VI;
+    isFakeTimers(): boolean;
+    /** Moves the clock on by ms, firing the timers due on the way. */
+    advanceTimersByTime(ms: number): VI;
+    /** As advanceTimersByTime, letting promises settle after each timer. */
+    advanceTimersByTimeAsync(ms: number): Promise<VI>;
+    advanceTimersToNextTimer(steps?: number): VI;
+    /** Fires timers until there are none left (10000 at most). */
+    runAllTimers(): VI;
+    runAllTimersAsync(): Promise<VI>;
+    /** Fires the timers there are now, but not those they set. */
+    runOnlyPendingTimers(): VI;
+    clearAllTimers(): VI;
+    getTimerCount(): number;
+    /** Sets the clock's time without firing timers; without fake timers, makes Date stand at it. */
+    setSystemTime(time: number | string | Date): VI;
+    getMockedSystemTime(): Date | null;
+    getRealSystemTime(): number;
     restoreAllMocks(): void;
     /**
      * Replaces the module at path, for every import of it in the test's
@@ -194,7 +221,7 @@ declare module "gofront:test" {
       fn: () => Awaitable<T>,
       options?: number | { timeout?: number; interval?: number },
     ): Promise<T>;
-  };
+  }
 
   /**
    * Real input, sent by gofront through Chrome DevTools Protocol, as a user

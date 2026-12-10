@@ -263,6 +263,8 @@ test("functions become mocks", async () => {
 		"FAIL src/fail.test.ts",
 		"✗ outer > compares",
 		"expected {a: 1} to equal {a: 2}",
+		"  at src/fail.test.ts:6:22",
+		"  at src/throws.test.ts:2:7",
 		"from a timer",
 		"test timed out after 100ms",
 		"value x {n: 1}",
@@ -274,8 +276,8 @@ test("functions become mocks", async () => {
 			t.Errorf("output lacks %q", want)
 		}
 	}
-	if strings.Contains(got, "    at ") {
-		t.Error("output has stack frames")
+	if strings.Contains(got, "/assets/t") {
+		t.Error("output has stack frames of the bundle")
 	}
 }
 
@@ -292,6 +294,81 @@ func TestRunUnitTestsOnlyInCI(t *testing.T) {
 	}
 	if res.OK() || !strings.Contains(out.String(), ".only is not allowed") {
 		t.Errorf("a file with .only passed in CI:\n%s", out.String())
+	}
+}
+
+func TestRunUnitTestsNamePattern(t *testing.T) {
+	if chrome.Find() == "" {
+		t.Skip("Chrome not found")
+	}
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.test.ts"), `
+import { describe, expect, test } from "gofront:test";
+describe("cart", () => {
+  test("adds </script> items", () => {});
+  test("removes items", () => { expect(1).toBe(2); });
+});
+test("adds users", () => {});
+`)
+	var out strings.Builder
+	res, err := RunUnitTests(context.Background(), UnitOptions{Dir: dir, Files: []string{"a.test.ts"}, Stdout: &out, NamePattern: "^cart adds </script>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Passed != 1 || res.Failed != 0 || res.Skipped != 2 {
+		t.Errorf("result = %+v, want 1 passed, 2 skipped:\n%s", *res, out.String())
+	}
+}
+
+func TestRunUnitTestsFakeTimers(t *testing.T) {
+	if chrome.Find() == "" {
+		t.Skip("Chrome not found")
+	}
+	src, err := os.ReadFile("testdata/timers.test.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "timers.test.ts"), string(src))
+	var out strings.Builder
+	res, err := RunUnitTests(context.Background(), UnitOptions{Dir: dir, Files: []string{"timers.test.ts"}, Stdout: &out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK() || res.Passed != 10 {
+		t.Errorf("result = %+v:\n%s", *res, out.String())
+	}
+}
+
+func TestSourceMap(t *testing.T) {
+	// "AAAA;AACA,IAAI" maps line 1 col 0 to 1:0, and on line 2, col 0 to
+	// 2:0 and col 4 to 2:4, all in the first source.
+	m, err := parseSourceMap([]byte(`{"version":3,"sources":["../../src/a.ts"],"mappings":"AAAA;AACA,IAAI"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ line, col, wantLine, wantCol int }{{1, 1, 1, 1}, {2, 3, 2, 1}, {2, 9, 2, 5}} {
+		src, l, col, ok := m.lookup(c.line, c.col)
+		if !ok || src != "../../src/a.ts" || l != c.wantLine || col != c.wantCol {
+			t.Errorf("lookup(%d, %d) = %s %d:%d %v", c.line, c.col, src, l, col, ok)
+		}
+	}
+	if _, _, _, ok := m.lookup(3, 1); ok {
+		t.Error("a line past the map was found")
+	}
+}
+
+func TestWithLocation(t *testing.T) {
+	in := "Error: first\n    at a (x:1:1)\n\nafterEach: Error: second\n  two lines\n    at b (x:2:2)"
+	locate := func(frames string) string {
+		if strings.Contains(frames, "(x:1:1)") {
+			return "src/a.ts:1:1"
+		}
+		return ""
+	}
+	want := "Error: first\n  at src/a.ts:1:1\n\nafterEach: Error: second\n  two lines"
+	if got := withLocation(in, locate); got != want {
+		t.Errorf("withLocation = %q, want %q", got, want)
 	}
 }
 

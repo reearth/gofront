@@ -4,6 +4,22 @@
 // which hands the results to gofront, and __gofrontCall, the binding through
 // which userEvent asks gofront for real input.
 
+// The timers as the page has them, for the runner's own waits, which
+// vi.useFakeTimers must not stop.
+// native keeps the globals themselves, for vi.useRealTimers to put back.
+const native = {
+  setTimeout: globalThis.setTimeout,
+  clearTimeout: globalThis.clearTimeout,
+  setInterval: globalThis.setInterval,
+  clearInterval: globalThis.clearInterval,
+  Date: globalThis.Date,
+};
+const real = {
+  setTimeout: native.setTimeout.bind(globalThis),
+  clearTimeout: native.clearTimeout.bind(globalThis),
+  Date: native.Date,
+};
+
 const root = { name: "", children: [], hooks: hookSet(), mode: "run" };
 let current = root;
 let running = false;
@@ -107,12 +123,12 @@ function withTimeout(promise, ms, what) {
   return Promise.race([
     promise,
     new Promise((_, reject) => {
-      timer = setTimeout(
+      timer = real.setTimeout(
         () => reject(new Error(`${what} timed out after ${ms}ms`)),
         ms,
       );
     }),
-  ]).finally(() => clearTimeout(timer));
+  ]).finally(() => real.clearTimeout(timer));
 }
 
 async function call(fn, ms, what) {
@@ -153,14 +169,20 @@ function describeError(e) {
   return `thrown: ${format(e)}`;
 }
 
-// runs tells whether the test c runs, in a suite that is skipped or marked
-// only as given: with an .only anywhere in the file, only the tests marked
-// only, or inside a suite marked only, run.
-function runs(c, onlyMode, inOnly, skipped) {
+// namePattern is gofront test -t: only the tests whose full names (the
+// suites' and the test's, joined by spaces) match it run.
+let namePattern;
+
+// runs tells whether the test c, under the suites path, runs, in a suite
+// that is skipped or marked only as given: with an .only anywhere in the
+// file, only the tests marked only, or inside a suite marked only, run.
+function runs(c, path, onlyMode, inOnly, skipped) {
   if (skipped || c.mode === "skip") return false;
   const only = inOnly || c.mode === "only";
+  const name = [...path, c.name];
   if (c.kind === "suite")
-    return c.children.some((d) => runs(d, onlyMode, only, false));
+    return c.children.some((d) => runs(d, name, onlyMode, only, false));
+  if (namePattern && !namePattern.test(name.join(" "))) return false;
   return !!c.fn && (!onlyMode || only);
 }
 
@@ -186,7 +208,9 @@ async function runSuite(
 ) {
   const before = [...eachHooks.before, ...suite.hooks.beforeEach];
   const after = [...suite.hooks.afterEach].reverse().concat(eachHooks.after);
-  const active = suite.children.some((c) => runs(c, onlyMode, inOnly, skipped));
+  const active = suite.children.some((c) =>
+    runs(c, path, onlyMode, inOnly, skipped),
+  );
   let failedAll = failed;
   const cleanupAll = [];
   if (active && !failedAll) {
@@ -214,7 +238,7 @@ async function runSuite(
       );
       continue;
     }
-    if (!runs(c, onlyMode, inOnly, skipped)) {
+    if (!runs(c, path, onlyMode, inOnly, skipped)) {
       results.push({ name, state: "skip" });
       continue;
     }
@@ -285,6 +309,14 @@ export async function __run() {
   // gofront reads the results so far from here when the file times out.
   const results = [];
   globalThis.__gofrontResults = results;
+  if (globalThis.__gofrontNamePattern !== undefined) {
+    try {
+      namePattern = new RegExp(globalThis.__gofrontNamePattern);
+    } catch (e) {
+      globalThis.__gofrontFinish({ tests: [], error: `-t: ${e.message}` });
+      return;
+    }
+  }
   const onlyMode = hasOnly(root);
   if (onlyMode && globalThis.__gofrontCI) {
     // As Vitest does in CI: a committed .only would hide the other tests.
@@ -934,7 +966,211 @@ function notHoisted(name) {
   };
 }
 
+// --- fake timers ---
+//
+// vi.useFakeTimers replaces setTimeout, setInterval, their clear functions
+// and Date, as Vitest does by default, with a clock that moves only when the
+// test moves it; the timers behave as @sinonjs/fake-timers', which Vitest
+// uses, do. requestAnimationFrame, queueMicrotask and performance stay real
+// (userEvent waits on a frame).
+
+let clock = null; // { now, timers: Map id -> timer, nextId }
+let fixedDate = null; // vi.setSystemTime without fake timers: Date's now
+const MAX_TIMERS = 10000;
+// Fake ids start far above the browser's, so that a real id never clears a
+// fake timer, nor a fake id a real one.
+const FIRST_ID = 1e12;
+
+function nowOf() {
+  if (clock) return clock.now;
+  return fixedDate ?? real.Date.now();
+}
+
+// fakeDate is Date with now() for its time. Its prototype is Date's, so
+// instanceof Date holds, though constructor is the real Date.
+function fakeDate() {
+  function date(...args) {
+    if (!new.target) return new real.Date(nowOf()).toString();
+    return Reflect.construct(
+      real.Date,
+      args.length ? args : [nowOf()],
+      new.target,
+    );
+  }
+  Object.defineProperty(date, "name", { value: "Date" });
+  date.prototype = real.Date.prototype;
+  date.now = nowOf;
+  date.parse = real.Date.parse;
+  date.UTC = real.Date.UTC;
+  return date;
+}
+
+function addTimer(fn, ms, args, interval) {
+  const id = clock.nextId++;
+  const delay = Math.max(0, Number(ms) || 0);
+  clock.timers.set(id, {
+    id,
+    fn,
+    args,
+    at: clock.now + delay,
+    interval: interval ? Math.max(1, delay) : 0,
+  });
+  return id;
+}
+
+function clearTimer(id) {
+  if (clock?.timers.has(id)) clock.timers.delete(id);
+  else if (!(typeof id === "number" && id >= FIRST_ID)) real.clearTimeout(id);
+}
+
+function nextTimer(until = Number.POSITIVE_INFINITY) {
+  let next;
+  for (const t of clock.timers.values())
+    if (
+      t.at <= until &&
+      (!next || t.at < next.at || (t.at === next.at && t.id < next.id))
+    )
+      next = t;
+  return next;
+}
+
+function fire(t) {
+  clock.now = Math.max(clock.now, t.at);
+  if (t.interval) t.at += t.interval;
+  else clock.timers.delete(t.id);
+  if (typeof t.fn === "function") t.fn(...t.args);
+}
+
+function needClock(name) {
+  if (!clock)
+    throw new Error(
+      `vi.${name} needs fake timers: call vi.useFakeTimers() first`,
+    );
+}
+
+// run fires the timers due by until, one after another, each at its time,
+// and leaves the clock at until; with tick, it lets promises settle before
+// it looks for timers and after each. A timer that throws does not stop
+// the others: the first error is thrown at the end. Only a run to the last
+// timer has a limit, for a timer that keeps setting another.
+function run(until, name, tick) {
+  needClock(name);
+  const limit = Number.isFinite(until) ? Number.POSITIVE_INFINITY : MAX_TIMERS;
+  let error;
+  let n = 0;
+  const step = () => {
+    if (n++ >= limit)
+      throw new Error(
+        `vi.${name}: aborted after ${MAX_TIMERS} timers, assuming a timer loop`,
+      );
+    const t = nextTimer(until);
+    if (!t) return false;
+    try {
+      fire(t);
+    } catch (e) {
+      error ??= { e };
+    }
+    return true;
+  };
+  const end = () => {
+    if (Number.isFinite(until)) clock.now = Math.max(clock.now, until);
+    if (error) throw error.e;
+  };
+  if (!tick) {
+    while (step());
+    return end();
+  }
+  const macrotask = () => new Promise((r) => real.setTimeout(r));
+  return (async () => {
+    await macrotask();
+    while (step()) await macrotask();
+    end();
+  })();
+}
+
+const timers = {
+  useFakeTimers(options = {}) {
+    const start = options.now ?? fixedDate ?? real.Date.now();
+    clock = { now: Number(start), timers: new Map(), nextId: FIRST_ID };
+    globalThis.setTimeout = (fn, ms, ...args) => addTimer(fn, ms, args, false);
+    globalThis.setInterval = (fn, ms, ...args) => addTimer(fn, ms, args, true);
+    globalThis.clearTimeout = globalThis.clearInterval = clearTimer;
+    globalThis.Date = fakeDate();
+    return vi;
+  },
+  useRealTimers() {
+    clock = null;
+    fixedDate = null;
+    Object.assign(globalThis, native);
+    return vi;
+  },
+  isFakeTimers: () => !!clock,
+  advanceTimersByTime(ms) {
+    needClock("advanceTimersByTime");
+    run(clock.now + ms, "advanceTimersByTime", false);
+    return vi;
+  },
+  async advanceTimersByTimeAsync(ms) {
+    needClock("advanceTimersByTimeAsync");
+    await run(clock.now + ms, "advanceTimersByTimeAsync", true);
+    return vi;
+  },
+  advanceTimersToNextTimer(steps = 1) {
+    needClock("advanceTimersToNextTimer");
+    for (let i = 0; i < steps; i++) {
+      const t = nextTimer();
+      if (!t) break;
+      run(t.at, "advanceTimersToNextTimer", false);
+    }
+    return vi;
+  },
+  runAllTimers() {
+    run(Number.POSITIVE_INFINITY, "runAllTimers", false);
+    return vi;
+  },
+  async runAllTimersAsync() {
+    await run(Number.POSITIVE_INFINITY, "runAllTimersAsync", true);
+    return vi;
+  },
+  // runOnlyPendingTimers moves the clock to the last timer there is now,
+  // firing what comes due on the way, but not the timers set later on.
+  runOnlyPendingTimers() {
+    needClock("runOnlyPendingTimers");
+    let last = clock.now;
+    for (const t of clock.timers.values()) last = Math.max(last, t.at);
+    run(last, "runOnlyPendingTimers", false);
+    return vi;
+  },
+  clearAllTimers() {
+    clock?.timers.clear();
+    return vi;
+  },
+  getTimerCount: () => clock?.timers.size ?? 0,
+  // setSystemTime moves Date's clock without firing timers, which stay as
+  // far off as they were; without fake timers, it makes Date stand at it.
+  setSystemTime(time) {
+    const t = new real.Date(
+      time instanceof real.Date ? time.getTime() : time,
+    ).getTime();
+    if (clock) {
+      const shift = t - clock.now;
+      for (const timer of clock.timers.values()) timer.at += shift;
+      clock.now = t;
+    } else {
+      fixedDate = t;
+      globalThis.Date = fakeDate();
+    }
+    return vi;
+  },
+  getMockedSystemTime() {
+    if (clock) return new real.Date(clock.now);
+    return fixedDate === null ? null : new real.Date(fixedDate);
+  },
+  getRealSystemTime: () => real.Date.now(),
+};
+
 export const vi = {
+  ...timers,
   fn,
   spyOn,
   isMockFunction: isMock,
@@ -960,7 +1196,9 @@ export const vi = {
         return await f();
       } catch (e) {
         if (performance.now() > end) throw e;
-        await new Promise((r) => setTimeout(r, interval));
+        // As in Vitest, with fake timers the wait moves them on too.
+        if (clock) vi.advanceTimersByTime(interval);
+        await new Promise((r) => real.setTimeout(r, interval));
       }
     }
   },
@@ -1032,7 +1270,7 @@ function center(el) {
 // Each action waits a frame after the input, so that what it causes (a
 // React render, say) has happened when it returns.
 const settle = () =>
-  new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+  new Promise((r) => requestAnimationFrame(() => real.setTimeout(r)));
 
 // asUser runs an action with React's act() environment off, as
 // vitest-browser-react does: Testing Library turns it on, and React would

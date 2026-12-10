@@ -17,6 +17,10 @@ import (
 func runTest(ctx context.Context, e *env, args []string) error {
 	fs, dir := newFlags("test", "[file filters]", e)
 	timeout := fs.Duration("timeout", 5*time.Minute, "fail a test `file` that runs longer (each test has its own timeout too)")
+	var name string
+	for _, n := range []string{"t", "test-name-pattern"} {
+		fs.StringVar(&name, n, "", "run only the tests whose full names (suites and test, joined by spaces) match this JavaScript `regexp`")
+	}
 	fs.Usage = func() {
 		fmt.Fprint(e.stderr, `Usage: gofront test [flags] [file filters]
 
@@ -24,7 +28,8 @@ Runs the unit tests of the frontend in headless Chrome: the files
 *.test.ts(x) and *.spec.ts(x) (or .js, .jsx, .mts, .mjs) outside
 node_modules, dist and hidden folders. Each file runs in its own page and
 imports describe, test, expect, vi and userEvent from "gofront:test".
-Arguments run only the files whose paths contain one of them.
+Arguments run only the files whose paths contain one of them, and -t only
+the tests whose names match.
 
 Chrome or Chromium must be installed; GOFRONT_CHROME names its binary when it
 is not in a usual place. With CI set, a file that uses .only fails.
@@ -55,18 +60,24 @@ Flags:
 	}
 
 	res, err := build.RunUnitTests(ctx, build.UnitOptions{
-		Dir:     *dir,
-		Files:   files,
-		Env:     e.environ(),
-		Stdout:  e.stdout,
-		Timeout: *timeout,
-		CI:      isCI(e.environ()),
+		Dir:         *dir,
+		Files:       files,
+		Env:         e.environ(),
+		Stdout:      e.stdout,
+		Timeout:     *timeout,
+		CI:          isCI(e.environ()),
+		NamePattern: name,
 	})
 	if err != nil {
 		return err
 	}
 	if !res.OK() {
 		return errors.New("tests failed")
+	}
+	if name != "" && res.Passed == 0 {
+		// An invalid pattern fails each file, as the page's RegExp reads
+		// it (Go's syntax differs), so it ends above as failed tests.
+		return fmt.Errorf("-t %q ran no test: no name matches, or only skipped tests do", name)
 	}
 	return nil
 }

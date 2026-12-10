@@ -56,7 +56,7 @@ as they are, and the output goes to `dist/`.
 | `gofront check [tsc args]` | Type-check with TypeScript 7 (`typescript@7` or later in devDependencies) |
 | `gofront lint [biome args]` | Run `biome check`: lint rules, formatting and import order, without writing. `--write` applies safe fixes |
 | `gofront fmt [biome args]` | Format and sort imports in place (`biome check --write --linter-enabled=false`) |
-| `gofront test [--timeout 5m] [file filters]` | Run the [unit tests](#unit-tests) in headless Chrome; arguments pick the files whose paths contain them. Go tests, [end-to-end tests](#end-to-end-tests) among them, run with `go test` |
+| `gofront test [-t regexp] [--timeout 5m] [file filters]` | Run the [unit tests](#unit-tests) in headless Chrome; arguments pick the files whose paths contain them, and `-t` the tests whose names match. Go tests, [end-to-end tests](#end-to-end-tests) among them, run with `go test` |
 
 Every command takes `-C <dir>` to run in another directory (for `init`, the
 directory a relative `dir` is relative to). `check`, `lint` and `fmt`
@@ -205,6 +205,14 @@ test("counts clicks", async () => {
   matchers such as `expect.any(Number)`.
 - `vi.fn`, `vi.spyOn`, `vi.restoreAllMocks`, and `vi.waitFor` for what happens
   after a render or a fetch.
+- `vi.useFakeTimers()` replaces `setTimeout`, `setInterval`, their clear
+  functions and `Date` with a clock that moves only when the test moves it:
+  `vi.advanceTimersByTime(ms)` (and its `Async` form, which lets promises
+  settle between timers), `vi.runAllTimers`, `vi.runOnlyPendingTimers`,
+  `vi.advanceTimersToNextTimer`, `vi.setSystemTime`; `vi.useRealTimers()`
+  puts the real ones back. As in Vitest, `vi.waitFor` moves fake timers too.
+  `requestAnimationFrame` stays real, and so do the timers a library took
+  before the test faked them (React's scheduler, say).
 - `vi.mock(path, factory?)` replaces a module for the app's modules and the
   test file: with the object the factory returns, or, without a factory,
   with its exports, where functions, class methods and the functions of
@@ -227,6 +235,12 @@ test("counts clicks", async () => {
   sends them to Chrome as real mouse and keyboard input, and each waits a frame
   for React to render. Keys go in braces, as in Testing Library: `{Enter}`,
   `{Tab}`, `{Backspace}`, `{ArrowLeft}`.
+- `-t` runs only the tests whose full names (the suites' and the test's,
+  joined by spaces) match a JavaScript regular expression; the rest count as
+  skipped, and a pattern that matches nothing fails.
+- A failed test shows where in your sources the error happened
+  (`at src/App.test.tsx:12:5`): the first place in the stack outside gofront
+  and `node_modules`, found through the bundle's source map.
 - Each file has five minutes; a file that takes longer fails, with the tests
   that finished. Dialogs (`alert`, `confirm`) are dismissed. The page's URL is
   `/__gofront__/t0.html` and the like; a router test sets its own with
@@ -243,8 +257,8 @@ test("counts clicks", async () => {
   in `"types": ["gofront__test"]` (TypeScript 6 and later load no `@types`
   package unless it is listed). In a project made before, delete
   `src/gofront-test.d.ts` and add `"gofront__test"` to `compilerOptions.types`.
-- Not yet: watch mode, picking tests by name, `vi.doMock` and `vi.importActual`, fake timers,
-  snapshots, coverage and source locations in errors.
+- Not yet: watch mode, `vi.doMock` and `vi.importActual`, snapshots and
+  coverage.
 
 ### npm compatibility
 

@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -79,6 +80,9 @@ type UnitOptions struct {
 	Timeout time.Duration
 	// CI makes a test file with .only fail, as Vitest does when CI is set.
 	CI bool
+	// NamePattern, a JavaScript regular expression, runs only the tests
+	// whose full names (suites and test, joined by spaces) match it.
+	NamePattern string
 }
 
 // UnitResult counts the tests RunUnitTests ran.
@@ -120,7 +124,7 @@ func RunUnitTests(ctx context.Context, opts UnitOptions) (*UnitResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	srv := &http.Server{Handler: unitHandler(opts.Dir, opts.Files, assets, opts.CI)}
+	srv := &http.Server{Handler: unitHandler(opts.Dir, opts.Files, assets, opts.CI, opts.NamePattern)}
 	go srv.Serve(ln)
 	defer srv.Close()
 	base := "http://" + ln.Addr().String()
@@ -133,6 +137,7 @@ func RunUnitTests(ctx context.Context, opts UnitOptions) (*UnitResult, error) {
 		return nil, fmt.Errorf("start Chrome (%s): %w", exe, err)
 	}
 
+	locate := sourceLocator(opts.Dir, assets)
 	res := &UnitResult{}
 	for i, f := range opts.Files {
 		// A file that does not build fails alone: it may be another
@@ -143,7 +148,7 @@ func RunUnitTests(ctx context.Context, opts UnitOptions) (*UnitResult, error) {
 		} else {
 			fr = runTestFile(browserCtx, fmt.Sprintf("%s/__gofront__/t%d.html", base, i), opts.Timeout)
 		}
-		report(opts.Stdout, f, fr, res)
+		report(opts.Stdout, f, fr, res, locate)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -181,8 +186,12 @@ func bundleTests(dir string, files []string, environ []string) (assets map[strin
 			PublicPath: "/assets/",
 			Define:     define,
 			Loader:     assetLoaders,
-			Plugins:    append([]api.Plugin{testModules(dir, define, others)}, others...),
-			LogLevel:   api.LogLevelSilent,
+			// For the places of errors (sourceLocator); the sources are on
+			// disk, so the map need not carry them.
+			Sourcemap:      api.SourceMapLinked,
+			SourcesContent: api.SourcesContentExclude,
+			Plugins:        append([]api.Plugin{testModules(dir, define, others)}, others...),
+			LogLevel:       api.LogLevelSilent,
 		})
 		if len(r.Errors) > 0 {
 			msgs := api.FormatMessages(r.Errors, api.FormatMessagesOptions{Kind: api.ErrorMessage})
@@ -392,7 +401,7 @@ func loaderOf(p string) api.Loader {
 
 // unitHandler serves a page for each test file, the bundles, and public/ at
 // the root, as the app sees it.
-func unitHandler(dir string, files []string, assets map[string][]byte, ci bool) http.Handler {
+func unitHandler(dir string, files []string, assets map[string][]byte, ci bool, namePattern string) http.Handler {
 	public := http.FileServer(http.Dir(filepath.Join(dir, "public")))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
@@ -403,7 +412,7 @@ func unitHandler(dir string, files []string, assets map[string][]byte, ci bool) 
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			io.WriteString(w, unitPage(files[i], i, assets["/assets/t"+strconv.Itoa(i)+".css"] != nil, ci))
+			io.WriteString(w, unitPage(files[i], i, assets["/assets/t"+strconv.Itoa(i)+".css"] != nil, ci, namePattern))
 			return
 		}
 		if b, ok := assets[p]; ok {
@@ -450,7 +459,7 @@ func mimeOf(p string) string {
 // unitPage is the page of one test file. Its inline script defines the
 // promise gofront waits for, and settles it when the bundle fails to load or
 // throws before the runtime starts running tests.
-func unitPage(file string, i int, css, ci bool) string {
+func unitPage(file string, i int, css, ci bool, namePattern string) string {
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>" + html.EscapeString(file) + "</title>\n")
 	if css {
@@ -473,6 +482,11 @@ window.addEventListener("unhandledrejection", function (e) {
 `)
 	if ci {
 		b.WriteString("window.__gofrontCI = true;\n")
+	}
+	if namePattern != "" {
+		p, _ := json.Marshal(namePattern)
+		// json.Marshal escapes <, so the pattern cannot end the script.
+		fmt.Fprintf(&b, "window.__gofrontNamePattern = %s;\n", p)
 	}
 	b.WriteString("</script>\n")
 	fmt.Fprintf(&b, "<script type=\"module\" src=\"/assets/t%d.js\" onerror=\"__gofrontFinish({tests: [], error: 'the test bundle did not load'})\"></script>\n", i)
@@ -717,7 +731,7 @@ func previewString(p *runtime.ObjectPreview) string {
 
 // report prints a file's outcome like go test does: one line when it
 // passes, and the errors and console output when it does not.
-func report(w io.Writer, file string, fr *fileResult, res *UnitResult) {
+func report(w io.Writer, file string, fr *fileResult, res *UnitResult, locate func(stack string) string) {
 	var pass, fail, skip int
 	for _, t := range fr.Tests {
 		switch t.State {
@@ -745,12 +759,12 @@ func report(w io.Writer, file string, fr *fileResult, res *UnitResult) {
 	for _, t := range fr.Tests {
 		if t.State == "fail" {
 			fmt.Fprintf(w, "  ✗ %s\n", strings.Join(t.Name, " > "))
-			writeIndented(w, "      ", trimStack(t.Error))
+			writeIndented(w, "      ", withLocation(t.Error, locate))
 		}
 	}
 	if fr.Error != "" {
 		res.FailedFiles++
-		writeIndented(w, "    ", trimStack(fr.Error))
+		writeIndented(w, "    ", withLocation(fr.Error, locate))
 	}
 	if len(fr.console) > 0 {
 		fmt.Fprintln(w, "  console:")
@@ -775,6 +789,95 @@ func trimStack(s string) string {
 		keep = append(keep, l)
 	}
 	return strings.TrimRight(strings.Join(keep, "\n"), "\n")
+}
+
+// withLocation is the errors of s without their stack frames, each with the
+// place in the test's sources where it happened, when one is found. An
+// error ends with its frames, so a line after a frame starts the next.
+func withLocation(s string, locate func(string) string) string {
+	var out, msg, frames []string
+	flush := func() {
+		out = append(out, msg...)
+		if loc := locate(strings.Join(frames, "\n")); loc != "" {
+			out = append(out, "  at "+loc)
+		}
+		msg, frames = nil, nil
+	}
+	for _, l := range strings.Split(s, "\n") {
+		if stackFrame.MatchString(l) {
+			frames = append(frames, l)
+			continue
+		}
+		if len(frames) > 0 {
+			flush()
+		}
+		msg = append(msg, l)
+	}
+	flush()
+	return strings.TrimRight(strings.Join(out, "\n"), "\n")
+}
+
+// bundleFrame matches the place in a test bundle that a stack frame names.
+var bundleFrame = regexp.MustCompile(`/assets/t(\d+)\.js:(\d+):(\d+)\)?$`)
+
+// sourceLocator returns a function that finds, in a stack trace, the first
+// frame in the test's own sources (not the runtime's, not node_modules), as
+// path:line:column relative to dir.
+func sourceLocator(dir string, assets map[string][]byte) func(string) string {
+	maps := map[string]*sourceMap{}
+	// The map's paths are relative to the output folder as bundleTests
+	// names it, and lead to the sources with symbolic links resolved.
+	mapDir := filepath.Join(dir, ".gofront-test", "assets")
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	return func(stack string) string {
+		for _, l := range strings.Split(stack, "\n") {
+			if !stackFrame.MatchString(l) {
+				continue
+			}
+			f := bundleFrame.FindStringSubmatch(strings.TrimSpace(l))
+			if f == nil {
+				continue
+			}
+			key := "/assets/t" + f[1] + ".js.map"
+			m, ok := maps[key]
+			if !ok {
+				if data := assets[key]; data != nil {
+					m, _ = parseSourceMap(data)
+				}
+				maps[key] = m
+			}
+			if m == nil {
+				continue
+			}
+			line, _ := strconv.Atoi(f[2])
+			col, _ := strconv.Atoi(f[3])
+			src, sl, sc, ok := m.lookup(line, col)
+			if !ok {
+				continue
+			}
+			// Other namespaces (the runtime, mocks) are written ns:path;
+			// files as URL paths.
+			if strings.Contains(src, ":") || strings.Contains(src, "node_modules/") {
+				continue
+			}
+			if u, err := url.PathUnescape(src); err == nil {
+				src = u
+			}
+			rel, err := filepath.Rel(dir, filepath.Join(mapDir, filepath.FromSlash(src)))
+			// A package's own source map may name files outside it, which
+			// are not the project's.
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
+				continue
+			}
+			return fmt.Sprintf("%s:%d:%d", filepath.ToSlash(rel), sl, sc)
+		}
+		return ""
+	}
 }
 
 func writeIndented(w io.Writer, indent, s string) {
