@@ -499,10 +499,12 @@ API が動き、`deploy` で workers.dev に公開できる。
 
 ### 後続フェーズ（IDEA の範囲）
 
-Phase 7 までの CLI 体系の上に追加する。
+Phase 8 までの CLI 体系の上に追加する。
 
 | 対象 | 技術 | 補足 |
 | --- | --- | --- |
+| Workers の dev で KV、D1、R2 | workerd に、KV、D1、R2 の API を答えるローカルのサービスをつなぐ（方式は未調査） | Miniflare が JavaScript で実装している部分。今は dev で使えない |
+| Workers の deploy で送る設定 | Cloudflare の API | Durable Objects（マイグレーションを含む）、サービスバインディング、Queues、`routes`、`env`、`_headers` と `_redirects`。今は止めて Wrangler に任せる |
 | プラグイン | wazero | |
 | ローカル AI | ONNX Runtime / Python Sidecar | |
 | モバイル | Wails v3 Mobile | 追加 SDK が必要 |
