@@ -96,7 +96,10 @@ func TestParseProxy(t *testing.T) {
 	if err != nil || p.Path != "/api" || p.Target.String() != "http://localhost:8080" {
 		t.Errorf("ParseProxy = %+v, %v", p, err)
 	}
-	for _, bad := range []string{"/api", "api=:8080", "/=:8080", "//=:8080", "/api=http://h/v1", "/api=ftp://x", "/api=localhost:8080", "/__gofront=:8080", "/__gofront/events=:1"} {
+	if p, err := ParseProxy("/api/"); err != nil || p.Path != "/api" || p.Target != nil {
+		t.Errorf("bare ParseProxy = %+v, %v", p, err)
+	}
+	for _, bad := range []string{"api", "/", "api=:8080", "/=:8080", "//=:8080", "/api=http://h/v1", "/api=ftp://x", "/api=localhost:8080", "/__gofront=:8080", "/__gofront/events=:1"} {
 		if _, err := ParseProxy(bad); err == nil {
 			t.Errorf("ParseProxy(%q) succeeded", bad)
 		}
@@ -113,5 +116,18 @@ func TestServeProxyHidingApp(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "would hide") {
 			t.Errorf("base %s, proxy %s: %v", c.base, c.proxy, err)
 		}
+	}
+}
+
+func TestServeProxyNeedsGo(t *testing.T) {
+	bare, _ := ParseProxy("/api")
+	err := Serve(context.Background(), DevOptions{Dir: t.TempDir(), Addr: "127.0.0.1:0", Proxies: []Proxy{bare}})
+	if err == nil || !strings.Contains(err.Error(), "--go") {
+		t.Errorf("bare proxy without --go: %v", err)
+	}
+	withTarget, _ := ParseProxy("/api=:1")
+	err = Serve(context.Background(), DevOptions{Dir: t.TempDir(), Addr: "127.0.0.1:0", Proxies: []Proxy{withTarget}, Go: &GoServer{}})
+	if err == nil || !strings.Contains(err.Error(), "without a target") {
+		t.Errorf("--go without a bare proxy: %v", err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -38,11 +39,16 @@ type DevOptions struct {
 	Ready func(url string)
 	// Proxies forward requests to other servers, such as the Go API the app
 	// calls, so that the page and the API share an origin as in production.
+	// Those without a Target forward to Go.
 	Proxies []Proxy
+	// Go, when set, is a Go program to build, run and restart on changes.
+	// It needs a proxy without a Target, which is how requests reach it.
+	Go *GoServer
 }
 
 // Proxy forwards the requests whose URL path is Path or below it
-// (Path + "/...") to Target, keeping the path: with Path "/api" and Target
+// (Path + "/...") to Target, or to DevOptions.Go when Target is nil, keeping
+// the path: with Path "/api" and Target
 // http://localhost:8080, /api/todos goes to http://localhost:8080/api/todos.
 // The Host header stays the dev server's, as Vite does by default, so that
 // the API sees the origin the browser uses (CSRF checks, absolute URLs);
@@ -51,21 +57,24 @@ type DevOptions struct {
 type Proxy struct {
 	Path   string
 	Target *url.URL
+
+	goRun *goRunner // set by Serve for a proxy to DevOptions.Go
 }
 
 // ParseProxy reads "/path=target" as for gofront dev --proxy. The target is
-// a URL, or ":port" for http://localhost:port.
+// a URL, or ":port" for http://localhost:port. A bare "/path" has no target:
+// it goes to the program of --go.
 func ParseProxy(s string) (Proxy, error) {
-	prefix, target, ok := strings.Cut(s, "=")
-	if !ok {
-		return Proxy{}, fmt.Errorf("proxy %q: want /path=http://host:port", s)
-	}
+	prefix, target, hasTarget := strings.Cut(s, "=")
 	prefix = strings.TrimRight(prefix, "/")
 	if !strings.HasPrefix(prefix, "/") {
 		return Proxy{}, fmt.Errorf("proxy %q: the path must start with / and not be / itself", s)
 	}
 	if prefix == eventsPath || strings.HasPrefix(eventsPath, prefix+"/") {
 		return Proxy{}, fmt.Errorf("proxy %q: %s is the dev server's own", s, eventsPath)
+	}
+	if !hasTarget {
+		return Proxy{Path: prefix}, nil
 	}
 	if strings.HasPrefix(target, ":") {
 		target = "http://localhost" + target
@@ -88,7 +97,7 @@ func (p Proxy) matches(urlPath string) bool {
 // reverseProxy forwards to p.Target, reporting an unreachable target in
 // the response and the log.
 func (p Proxy) reverseProxy(logf func(string, ...any)) http.Handler {
-	return &httputil.ReverseProxy{
+	rp := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(p.Target)
 			r.Out.Host = r.In.Host
@@ -102,6 +111,17 @@ func (p Proxy) reverseProxy(logf func(string, ...any)) http.Handler {
 			http.Error(w, fmt.Sprintf("gofront dev: %s did not answer (%v). Is the server running?", p.Target, err), http.StatusBadGateway)
 		},
 	}
+	if p.goRun == nil {
+		return rp
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// While the Go server is being built or restarted, requests wait
+		// for it rather than fail.
+		if p.goRun.wait(r.Context()) != nil {
+			return // the browser went away
+		}
+		rp.ServeHTTP(w, r)
+	})
 }
 
 // eventsPath is where pages listen for reloads, outside any base.
@@ -120,6 +140,7 @@ type devServer struct {
 	outputs  map[string]entry  // entry source path -> js and css of the last good build
 	files    map[string][]byte // URL path -> built file
 	buildErr string            // errors of the last build, "" when it succeeded
+	goErr    string            // errors of the last go build or start of DevOptions.Go
 	clients  map[chan event]struct{}
 	esb      api.BuildContext
 	running  []string // entry paths esb builds
@@ -139,6 +160,38 @@ func Serve(ctx context.Context, opts DevOptions) error {
 	}
 	if opts.Logf == nil {
 		opts.Logf = func(string, ...any) {}
+	}
+	opts.Proxies = slices.Clone(opts.Proxies)
+	bare := false
+	for _, p := range opts.Proxies {
+		if p.Target != nil {
+			continue
+		}
+		if opts.Go == nil {
+			return fmt.Errorf("proxy %s has no target: give one (%s=:8080), or run your server with --go", p.Path, p.Path)
+		}
+		bare = true
+	}
+	var goRun *goRunner
+	if opts.Go != nil {
+		if !bare {
+			return errors.New("--go needs a --proxy without a target, such as --proxy /api, to route requests to the Go server")
+		}
+		goBin, err := exec.LookPath("go")
+		if err != nil {
+			return fmt.Errorf("go not found on PATH: %w", err)
+		}
+		port, err := freePort()
+		if err != nil {
+			return err
+		}
+		goRun = newGoRunner(dir, *opts.Go, port, opts.Env, goBin, opts.Logf)
+		for i, p := range opts.Proxies {
+			if p.Target == nil {
+				opts.Proxies[i].Target = &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
+				opts.Proxies[i].goRun = goRun
+			}
+		}
 	}
 	for _, p := range opts.Proxies {
 		// The app lives at base and its files at base + "assets/".
@@ -195,6 +248,18 @@ func Serve(ctx context.Context, opts DevOptions) error {
 		stopPoll()
 		<-polled
 	}()
+	if goRun != nil {
+		goRun.onBuilt = s.goBuilt
+		goRan := make(chan struct{})
+		go func() {
+			defer close(goRan)
+			goRun.run(pollCtx)
+		}()
+		defer func() {
+			stopPoll()
+			<-goRan // the program is stopped
+		}()
+	}
 
 	select {
 	case <-ctx.Done():
@@ -374,8 +439,9 @@ func (s *devServer) update(r *api.BuildResult, entries []*entry, first bool, too
 		msg := strings.Join(api.FormatMessages(r.Errors, api.FormatMessagesOptions{Kind: api.ErrorMessage}), "\n")
 		s.mu.Lock()
 		s.buildErr = msg
+		pending := s.pendingErrors()
 		s.mu.Unlock()
-		s.broadcast(event{"build-error", msg})
+		s.broadcast(event{"build-error", pending})
 		return // esbuild has logged the errors
 	}
 	files := map[string][]byte{}
@@ -405,6 +471,32 @@ func (s *devServer) update(r *api.BuildResult, entries []*entry, first bool, too
 		s.opts.Logf("rebuilt in %s", took.Round(time.Millisecond))
 		s.broadcast(event{"reload", ""})
 	}
+}
+
+// goBuilt takes the outcome of building and starting DevOptions.Go: pages
+// show the errors, or reload once the new program listens.
+func (s *devServer) goBuilt(errMsg string) {
+	s.mu.Lock()
+	s.goErr = errMsg
+	pending := s.pendingErrors()
+	s.mu.Unlock()
+	if errMsg != "" {
+		s.broadcast(event{"build-error", pending})
+		return
+	}
+	s.broadcast(event{"reload", ""})
+}
+
+// pendingErrors returns the errors pages are to show, "" when there are none.
+// Call with s.mu held.
+func (s *devServer) pendingErrors() string {
+	var errs []string
+	for _, e := range []string{s.buildErr, s.goErr} {
+		if e != "" {
+			errs = append(errs, e)
+		}
+	}
+	return strings.Join(errs, "\n\n")
 }
 
 func (s *devServer) broadcast(ev event) {
@@ -577,7 +669,7 @@ func (s *devServer) serveEvents(w http.ResponseWriter, r *http.Request, done <-c
 	c := make(chan event, 4)
 	s.mu.Lock()
 	s.clients[c] = struct{}{}
-	pending := s.buildErr
+	pending := s.pendingErrors()
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()

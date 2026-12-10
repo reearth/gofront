@@ -1,0 +1,78 @@
+// Command {{binary}} serves the app: a Go API under /api/ and the React page,
+// embedded in the binary.
+//
+//	go tool gofront dev --go . --proxy /api   # develop: both reload on save
+//	go generate && go build                   # one binary with the page inside
+package main
+
+//go:generate go tool gofront build --target web
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"flag"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/eukarya-inc/gofront/web"
+)
+
+// dist is the page as built by go generate. Until then it holds only the
+// .gitignore that keeps the folder in git, and the page answers 503.
+//
+//go:embed all:dist
+var dist embed.FS
+
+func main() {
+	addr := flag.String("addr", defaultAddr(), "address to listen on")
+	flag.Parse()
+
+	srv := &http.Server{
+		Addr:              *addr,
+		Handler:           newHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	// Container runtimes and gofront dev stop the server with a signal;
+	// requests under way finish first.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdown); err != nil {
+			log.Printf("shutdown: %v", err)
+		}
+	}()
+
+	log.Printf("listening on %s", *addr)
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+	<-drained
+}
+
+// defaultAddr listens on $PORT on every interface when it is set, as Cloud
+// Run and gofront dev expect, and on localhost:8080 otherwise.
+func defaultAddr() string {
+	if port := os.Getenv("PORT"); port != "" {
+		return ":" + port
+	}
+	return "localhost:8080"
+}
+
+func newHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/hello", hello)
+	// Unknown API paths are errors, not pages of the app.
+	mux.Handle("/api/", http.NotFoundHandler())
+	mux.Handle("/", web.Handler(dist, "dist"))
+	return mux
+}

@@ -14,15 +14,13 @@ port on every interface.
 
 ## Develop
 
-Run the API and the dev server side by side:
-
 ```sh
-go run .                                      # API on localhost:8080
-go tool gofront dev --proxy /api=:8080        # page on localhost:5173, /api goes to the API
+go tool gofront dev --go . --proxy /api   # page on localhost:5173; /api goes to this server
 ```
 
-The page reloads when you save. The API does not: restart `go run .` after
-changing Go code.
+`dev` builds and runs the server with `$PORT` set. Saving a Go file rebuilds
+and restarts it, and saving any file reloads the page. Todos live in memory,
+so a restart empties the list.
 
 ## Check and test
 

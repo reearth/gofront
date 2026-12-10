@@ -318,8 +318,18 @@ npm と同等のロックファイルが生成される。
 - 2 つ目の example `examples/fullstack`: Go の JSON API と React の Todo アプリ。distroless のイメージは約 8 MB。
   CI で、Node.js を PATH から外したまま install、check、lint、test（API テストと Chrome での E2E）、
   `go generate`、`go build`、`docker build` まで行う。react-pages にも E2E を足し、Pages の workflow で実行する。
-- 未着手: `dev` から Go サーバーを起動・再起動する機能（今は `go run .` を別に動かす）、`init` の fullstack テンプレート、
-  レスポンスの圧縮。
+- `dev --go .`: Go のメインパッケージをビルドし、`$PORT` に空きポートを入れて起動する。ターゲットなしの
+  `--proxy /api` はそこへ転送する。そのパッケージが依存するメインモジュール（とローカルに replace した
+  モジュール）の Go ファイルと go.mod・go.sum を監視し、変更があればビルドし直して、成功したら再起動してから
+  ページを再読み込みさせる。ビルドしている間は古いサーバーが動き続け、再起動の間の API リクエストは
+  502 にせず待たせる。コンパイルエラーはページの上に出す。
+- `init --template fullstack`: react テンプレートに、Go のサーバー（`web.Handler` で埋め込み、`/api/hello`）、
+  API テスト、E2E テスト、`dist/.gitignore`、Dockerfile を足したもの。テンプレートの Go ファイルは
+  gofront 自身のモジュールでコンパイルされないよう `*.go.tmpl` で持ち、書き出すときに拡張子を戻す。
+  書き出したあと `go mod tidy` で chromedp などを go.mod に入れる。
+- `web.Handler` の圧縮: 1 KiB 以上のテキスト（HTML、JS、CSS、JSON、SVG、ソースマップ、Wasm など）を、
+  受け付けるクライアントに gzip で返す。ファイルごとに最初のリクエストで一度だけ圧縮してメモリに持つ。
+  標準ライブラリにない Brotli と zstd は、依存を増やさないために見送った。
 
 ### 後続フェーズ（IDEA の範囲）
 

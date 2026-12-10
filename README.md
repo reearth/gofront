@@ -22,6 +22,10 @@ project (`go mod init` if needed, then `go get -tool`), and installs the npm
 packages. `dev` serves it at http://localhost:5173/ and reloads the page when
 you save.
 
+`init --template fullstack` writes a Go API with the page embedded in its
+binary instead (see [below](#a-go-server-with-the-frontend-inside)); develop
+it with `go tool gofront dev --go . --proxy /api`.
+
 While this repository is private, Go needs `GOPRIVATE=github.com/eukarya-inc/*`
 (and git access to the repository) to fetch it.
 
@@ -41,8 +45,8 @@ as they are, and the output goes to `dist/`.
 
 | Command | What it does |
 | --- | --- |
-| `gofront init [--template react] [--module path] [--no-install] [dir]` | Write a new project into `dir` (default: the current directory), add gofront to its `go.mod` and install packages. An existing `README.md` or `.gitignore` is kept; any other file in the way stops it |
-| `gofront dev [--port 5173] [--strict-port] [--host localhost] [--base /] [--proxy /api=:8080]...` | Serve the app from memory, rebuilding on change and reloading open pages. Build errors show over the page; unknown paths without an extension get the app, for client-side routing. `--proxy` forwards a path and everything below it, unchanged and with the same `Host`, to another server such as your Go API |
+| `gofront init [--template react\|fullstack] [--module path] [--no-install] [dir]` | Write a new project into `dir` (default: the current directory), add gofront to its `go.mod` and install packages. `fullstack` adds a Go server that embeds the page, with an API test, an end-to-end test and a Dockerfile. An existing `README.md` or `.gitignore` is kept; any other file in the way stops it |
+| `gofront dev [--port 5173] [--strict-port] [--host localhost] [--base /] [--proxy /api=:8080]... [--go pkg]` | Serve the app from memory, rebuilding on change and reloading open pages. Build errors show over the page; unknown paths without an extension get the app, for client-side routing. `--proxy` forwards a path and everything below it, unchanged and with the same `Host`, to another server such as your Go API. `--go .` builds and runs that Go server itself, with `$PORT` set, and rebuilds and restarts it when its Go files change; a `--proxy /api` without a target goes to it |
 | `gofront add [-D \| -O] [-E] <pkg>[@<range or tag>]...` | Add packages to `package.json`, update the lock, install |
 | `gofront remove <pkg>...` | Remove packages from `package.json` (`peerDependencies` included), the lock and `node_modules/` |
 | `gofront update [--latest] [pkg...]` | Move the named packages (all without names) to the newest versions their ranges allow. `--latest` goes beyond the range and saves `^<latest>` in `package.json` (`peerDependencies` keep their ranges) |
@@ -100,12 +104,16 @@ go generate && go build    # page, then binary
 
 - `web.Handler` caches the files esbuild named with a hash for a year and revalidates the rest
   with ETags, sends `index.html` for missing paths without an extension or ending in `.html`
-  (client-side routes, as in `dev`), and answers 404 for other missing files.
+  (client-side routes, as in `dev`), and answers 404 for other missing files. Text files of
+  1 KiB or more (JavaScript, CSS, HTML, JSON, SVG and the like) go out gzip-compressed to
+  clients that accept it, compressed once and kept in memory.
 - `--target web` writes `dist/.gitignore`, which ignores the build but keeps itself. Commit it:
   then `//go:embed all:dist` compiles on a fresh clone, and the page answers 503 with a hint
   until the frontend is built.
-- In development, run the API (`go run .`) and `go tool gofront dev --proxy /api=:8080`; the page
-  reloads on edits and calls the API on its own origin, as in production.
+- In development, `go tool gofront dev --go . --proxy /api` runs the server with `$PORT` set and
+  sends `/api` to it. A Go edit rebuilds and restarts the server (requests wait meanwhile, and
+  compile errors show over the page), then the page reloads; the page calls the API on its own
+  origin, as in production. A server you run yourself takes `--proxy /api=:8080` instead.
 
 ## End-to-end tests
 

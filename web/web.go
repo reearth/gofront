@@ -19,14 +19,18 @@
 package web
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +51,10 @@ import (
 //     /.well-known/.
 //   - ETags are computed once per file, so fsys must not change while the
 //     handler serves it: an embed.FS, or a build folder that is not rebuilt.
+//   - Text files (HTML, JavaScript, CSS, JSON, SVG, source maps, WebAssembly
+//     and the like) of 1 KiB or more are sent gzip-compressed to clients that
+//     accept it. Each is compressed once, on its first request, and kept in
+//     memory.
 //   - Until the frontend is built, every page answers 503 saying so, which
 //     lets "go build" and "go vet" work on a fresh clone. The response
 //     carries the header NotBuiltHeader, which the e2e package checks.
@@ -56,7 +64,7 @@ func Handler(fsys fs.FS, dir string) http.Handler {
 		// fs.Sub fails only for an invalid dir, a programming error.
 		panic("web: " + err.Error())
 	}
-	return &handler{fsys: sub, tags: map[string]string{}}
+	return &handler{fsys: sub, tags: map[string]string{}, gz: map[string]*gzipped{}}
 }
 
 // NotBuiltHeader marks the 503 that Handler answers before the frontend is
@@ -67,7 +75,8 @@ type handler struct {
 	fsys fs.FS
 
 	mu   sync.Mutex
-	tags map[string]string // file name -> ETag
+	tags map[string]string   // file name -> ETag
+	gz   map[string]*gzipped // file name -> its compressed form
 }
 
 // immutable is the Cache-Control of hashed asset files.
@@ -125,9 +134,138 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("ETag", tag)
 	// An embed.FS has no modification times; the ETag does the revalidation.
-	http.ServeContent(w, r, name, time.Time{}, f)
+	ctype, ok := compressible[path.Ext(name)]
+	if !ok {
+		w.Header().Set("ETag", tag)
+		http.ServeContent(w, r, name, time.Time{}, f)
+		return
+	}
+	w.Header().Add("Vary", "Accept-Encoding")
+	if ctype == "" {
+		ctype = mime.TypeByExtension(path.Ext(name))
+	}
+	w.Header().Set("Content-Type", ctype)
+	var gz []byte
+	if acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		if gz, err = h.gzip(name, f); err != nil {
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+	}
+	if gz == nil {
+		w.Header().Set("ETag", tag)
+		http.ServeContent(w, r, name, time.Time{}, f)
+		return
+	}
+	// The compressed bytes are another representation, with an ETag of
+	// their own, so that a cache never answers one with the other.
+	w.Header().Set("ETag", strings.TrimSuffix(tag, `"`)+`-gz"`)
+	w.Header().Set("Content-Encoding", "gzip")
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(gz))
+}
+
+// compressible maps the extensions of text files to their Content-Type,
+// "" for the one mime.TypeByExtension gives. Images other than SVG, fonts
+// (WOFF2 is compressed already) and media are left as they are.
+var compressible = map[string]string{
+	".html":        "",
+	".js":          "",
+	".mjs":         "",
+	".css":         "",
+	".json":        "",
+	".map":         "application/json",
+	".svg":         "",
+	".txt":         "",
+	".xml":         "",
+	".wasm":        "",
+	".webmanifest": "application/manifest+json",
+}
+
+// minGzipSize is the size below which compressing is not worth a header.
+const minGzipSize = 1024
+
+// gzipped is a file compressed once, by the first request that wants it;
+// requests at the same time wait for it rather than compress it again.
+type gzipped struct {
+	once sync.Once
+	b    []byte // nil when compressing does not pay
+	err  error
+}
+
+// gzip returns the compressed file, or nil when the file is too small or
+// does not get smaller by a tenth.
+func (h *handler) gzip(name string, f file) ([]byte, error) {
+	h.mu.Lock()
+	z, ok := h.gz[name]
+	if !ok {
+		z = &gzipped{}
+		h.gz[name] = z
+	}
+	h.mu.Unlock()
+	z.once.Do(func() { z.b, z.err = compress(f) })
+	if z.err != nil {
+		h.mu.Lock()
+		delete(h.gz, name) // the next request tries again
+		h.mu.Unlock()
+		return nil, z.err
+	}
+	if z.b == nil {
+		return nil, nil
+	}
+	return z.b, nil
+}
+
+func compress(f file) ([]byte, error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	raw, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	if len(raw) < minGzipSize {
+		return nil, nil
+	}
+	var buf bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	zw.Write(raw)
+	zw.Close()
+	if buf.Len() >= len(raw)*9/10 {
+		return nil, nil
+	}
+	return buf.Bytes(), nil
+}
+
+// acceptsGzip reads an Accept-Encoding header: gzip is accepted when it is
+// listed, or "*" is and gzip is not, with a q-value above 0.
+func acceptsGzip(header string) bool {
+	star := false
+	for part := range strings.SplitSeq(header, ",") {
+		coding, params, _ := strings.Cut(part, ";")
+		coding = strings.ToLower(strings.TrimSpace(coding))
+		if coding != "gzip" && coding != "x-gzip" && coding != "*" {
+			continue
+		}
+		q := 1.0
+		for p := range strings.SplitSeq(params, ";") {
+			k, v, ok := strings.Cut(p, "=")
+			if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+				if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+					q = f
+				}
+			}
+		}
+		if coding == "*" {
+			star = q > 0
+			continue
+		}
+		return q > 0
+	}
+	return star
 }
 
 // file is what ServeContent reads: the files of embed.FS and os.DirFS are

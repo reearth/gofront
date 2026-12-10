@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"strings"
 
@@ -64,7 +66,8 @@ func runInit(ctx context.Context, e *env, args []string) error {
 	if err := os.MkdirAll(abs, 0o755); err != nil {
 		return err
 	}
-	written, kept, err := scaffold.Write(abs, *template, name)
+	vars := scaffold.Vars{Name: name, Binary: g.binary(abs, cmp.Or(*module, name))}
+	written, kept, err := scaffold.Write(abs, *template, vars)
 	if err != nil {
 		return err
 	}
@@ -77,7 +80,17 @@ func runInit(ctx context.Context, e *env, args []string) error {
 	// a failure says how to finish by hand.
 	getTool := "go get -tool " + toolPackage + "@" + selfVersion()
 	if err := g.addTool(ctx, e, abs, cmp.Or(*module, name)); err != nil {
+		if scaffold.HasGo(*template) {
+			return finishByHand(err, dir, getTool, "go mod tidy", "go tool gofront install")
+		}
 		return finishByHand(err, dir, getTool, "go tool gofront install")
+	}
+	// The template's Go files import more than gofront (chromedp for its
+	// end-to-end test), and tidy records those.
+	if scaffold.HasGo(*template) {
+		if err := g.run(ctx, e, abs, "mod", "tidy"); err != nil {
+			return finishByHand(err, dir, "go mod tidy", "go tool gofront install")
+		}
 	}
 	if !*noInstall {
 		pj, err := pkgjson.Read(filepath.Join(abs, "package.json"))
@@ -99,7 +112,7 @@ func runInit(ctx context.Context, e *env, args []string) error {
 	if *noInstall {
 		e.logf("  go tool gofront install")
 	}
-	e.logf("  go tool gofront dev")
+	e.logf("  %s", scaffold.DevCommand(*template))
 	return nil
 }
 
@@ -158,15 +171,7 @@ func probeGo(ctx context.Context, dir string) (*goEnv, error) {
 // addTool makes gofront a tool of the module dir is in, creating a go.mod
 // first when there is none, so that "go tool gofront" works there.
 func (g *goEnv) addTool(ctx context.Context, e *env, dir, module string) error {
-	run := func(args ...string) error {
-		cmd := exec.CommandContext(ctx, g.bin, args...)
-		cmd.Dir = dir
-		cmd.Stdout, cmd.Stderr = e.stderr, e.stderr
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("go %s: %w", strings.Join(args, " "), err)
-		}
-		return nil
-	}
+	run := func(args ...string) error { return g.run(ctx, e, dir, args...) }
 	if g.gomod == "" {
 		if err := run("mod", "init", module); err != nil {
 			return err
@@ -176,6 +181,54 @@ func (g *goEnv) addTool(ctx context.Context, e *env, dir, module string) error {
 	}
 	return run("get", "-tool", toolPackage+"@"+selfVersion())
 }
+
+// run runs the go command in dir.
+func (g *goEnv) run(ctx context.Context, e *env, dir string, args ...string) error {
+	cmd := exec.CommandContext(ctx, g.bin, args...)
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = e.stderr, e.stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("go %s: %w", strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+// binary is the name go build gives the program in dir: the last element
+// of its import path. newModule is the module path a new go.mod gets.
+func (g *goEnv) binary(dir, newModule string) string {
+	importPath := newModule
+	if g.gomod != "" {
+		importPath = filepath.Base(dir)
+		if sameDir(filepath.Dir(g.gomod), dir) {
+			if b, err := os.ReadFile(g.gomod); err == nil {
+				if m := moduleLine.FindSubmatch(b); m != nil {
+					importPath = strings.Trim(string(m[1]), `"`)
+				}
+			}
+		}
+	}
+	// As go build does, skip a major version suffix: example.com/app/v2
+	// builds "app".
+	if base := path.Base(importPath); majorSuffix.MatchString(base) && path.Dir(importPath) != "." {
+		return path.Base(path.Dir(importPath))
+	}
+	return path.Base(importPath)
+}
+
+var majorSuffix = regexp.MustCompile(`^v[2-9][0-9]*$`)
+
+// sameDir compares folders through symlinks, such as macOS's /var and
+// /private/var.
+func sameDir(a, b string) bool {
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	if err1 != nil || err2 != nil {
+		return a == b
+	}
+	return ra == rb
+}
+
+var moduleLine = regexp.MustCompile(`(?m)^module\s+(\S+)`)
 
 // selfVersion is the version to record for gofront: the one running, when it
 // was installed or run as a module version (go run ...@latest), else latest.

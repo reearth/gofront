@@ -4,8 +4,8 @@
 //	go generate   # gofront builds the page into dist/
 //	go build      # embeds dist/ in the binary
 //
-// In development, run the API with "go run ." and the page with
-// "go tool gofront dev --proxy /api=:8080", which reloads on edits.
+// In development, "go tool gofront dev --go . --proxy /api" serves the page
+// and runs this server, restarting it and reloading the page on edits.
 package main
 
 //go:generate go tool gofront build --target web
@@ -63,7 +63,7 @@ func main() {
 }
 
 // defaultAddr listens on $PORT on every interface when it is set, as Cloud
-// Run and similar platforms expect, and on localhost:8080 otherwise.
+// Run and gofront dev expect, and on localhost:8080 otherwise.
 func defaultAddr() string {
 	if port := os.Getenv("PORT"); port != "" {
 		return ":" + port

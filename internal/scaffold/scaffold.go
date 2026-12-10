@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,16 +16,33 @@ import (
 )
 
 // The templates are embedded with "all:" for dotfiles, but .gitignore is
-// kept as "gitignore" so that it does not apply inside this repository.
+// kept as "gitignore" so that it does not apply inside this repository, and
+// Go files as "*.go.tmpl" so that they are not part of this module.
 //
 //go:embed all:templates
 var templates embed.FS
 
 var renames = map[string]string{"gitignore": ".gitignore"}
 
+// The fullstack Dockerfile fetches gofront like go get does: while the
+// repository is private, docker build needs GOPRIVATE and git access too.
+
+// bases names the template a template adds its files to, replacing the
+// base's files of the same name.
+var bases = map[string]string{"fullstack": "react"}
+
+// devCommands is how to start developing a project of the template.
+var devCommands = map[string]string{"fullstack": "go tool gofront dev --go . --proxy /api"}
+
 // optional files are kept when the directory has them already, as a fresh
 // clone of a new GitHub repository does.
 var optional = []string{"README.md", ".gitignore"}
+
+// Vars are what the templates fill in.
+type Vars struct {
+	Name   string // {{name}}: the npm package name, also the app's title
+	Binary string // {{binary}}: the name go build gives the program
+}
 
 // Templates lists the template names.
 func Templates() []string {
@@ -44,31 +62,69 @@ func CheckTemplate(template string) error {
 	return nil
 }
 
-// Write writes template into dir, replacing {{name}} with name, and returns
-// the files written and the optional ones kept as they were. It writes
-// nothing when one of the other files already exists.
-func Write(dir, template, name string) (written, kept []string, err error) {
-	if err := CheckTemplate(template); err != nil {
-		return nil, nil, err
+// HasGo reports whether template writes Go files, which need go mod tidy.
+func HasGo(template string) bool {
+	files, err := sources(template)
+	if err != nil {
+		return false
 	}
-	root := path.Join("templates", template)
-	var files []string
-	err = fs.WalkDir(templates, root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
+	for rel := range files {
+		if strings.HasSuffix(rel, ".go") {
+			return true
 		}
-		rel := strings.TrimPrefix(p, root+"/")
-		if to, ok := renames[path.Base(rel)]; ok {
-			rel = path.Join(path.Dir(rel), to)
+	}
+	return false
+}
+
+// DevCommand is the command that starts developing a project of template.
+func DevCommand(template string) string {
+	if c, ok := devCommands[template]; ok {
+		return c
+	}
+	return "go tool gofront dev"
+}
+
+// sources maps the files a template writes, relative to the project, to
+// their paths in templates.
+func sources(template string) (map[string]string, error) {
+	if err := CheckTemplate(template); err != nil {
+		return nil, err
+	}
+	files := map[string]string{}
+	var chain []string
+	for t := template; t != ""; t = bases[t] {
+		chain = append([]string{t}, chain...)
+	}
+	for _, t := range chain {
+		root := path.Join("templates", t)
+		err := fs.WalkDir(templates, root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel := strings.TrimSuffix(strings.TrimPrefix(p, root+"/"), ".tmpl")
+			if to, ok := renames[path.Base(rel)]; ok {
+				rel = path.Join(path.Dir(rel), to)
+			}
+			files[rel] = p
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		files = append(files, rel)
-		return nil
-	})
+	}
+	return files, nil
+}
+
+// Write writes template into dir, filling in vars, and returns the files
+// written and the optional ones kept as they were. It writes nothing when
+// one of the other files already exists.
+func Write(dir, template string, vars Vars) (written, kept []string, err error) {
+	files, err := sources(template)
 	if err != nil {
 		return nil, nil, err
 	}
 	var existing []string
-	for _, rel := range files {
+	for _, rel := range slices.Sorted(maps.Keys(files)) {
 		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(rel))); errors.Is(err, fs.ErrNotExist) {
 			written = append(written, rel)
 		} else if slices.Contains(optional, rel) {
@@ -81,23 +137,17 @@ func Write(dir, template, name string) (written, kept []string, err error) {
 		return nil, nil, fmt.Errorf("%s already has %s; init writes only into a new or empty project", dir, strings.Join(existing, ", "))
 	}
 
+	fill := strings.NewReplacer("{{name}}", vars.Name, "{{binary}}", vars.Binary)
 	for _, rel := range written {
-		src := rel
-		for from, to := range renames {
-			if path.Base(rel) == to {
-				src = path.Join(path.Dir(rel), from)
-			}
-		}
-		b, err := templates.ReadFile(path.Join(root, src))
+		b, err := templates.ReadFile(files[rel])
 		if err != nil {
 			return nil, nil, err
 		}
-		b = []byte(strings.ReplaceAll(string(b), "{{name}}", name))
 		target := filepath.Join(dir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return nil, nil, err
 		}
-		if err := os.WriteFile(target, b, 0o644); err != nil {
+		if err := os.WriteFile(target, []byte(fill.Replace(string(b))), 0o644); err != nil {
 			return nil, nil, err
 		}
 	}

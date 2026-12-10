@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"syscall"
 
 	"github.com/eukarya-inc/gofront/internal/tools"
 )
@@ -61,7 +62,13 @@ var errFlags = errors.New("invalid flags")
 func Run(args []string, stdout, stderr io.Writer) int {
 	// The first Ctrl-C cancels the context. npmgo and esbuild do not take a
 	// context, so stop catching the signal then: a second Ctrl-C exits at once.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// dev also takes SIGTERM (from a process manager), to stop the Go server
+	// it runs; other commands keep dying of it at once.
+	sigs := []os.Signal{os.Interrupt}
+	if len(args) > 0 && args[0] == "dev" {
+		sigs = append(sigs, syscall.SIGTERM)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), sigs...)
 	defer stop()
 	go func() {
 		<-ctx.Done()

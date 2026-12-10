@@ -1,0 +1,29 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/chromedp/chromedp"
+	"github.com/eukarya-inc/gofront/e2e"
+)
+
+// TestPage drives the page in headless Chrome against the real handler: the
+// embedded build and the API together. Run it with "go tool gofront test",
+// which builds the page first.
+func TestPage(t *testing.T) {
+	url := e2e.Serve(t, newHandler())
+	ctx := e2e.Browser(t)
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(url+"/"),
+		chromedp.WaitVisible(chromedp.CSS("p.message")),
+	); err != nil {
+		t.Fatal(err)
+	}
+	text, err := chromedp.Run(ctx, chromedp.Text(chromedp.CSS("p.message")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "Hello from Go" {
+		t.Errorf("message = %q", text)
+	}
+}

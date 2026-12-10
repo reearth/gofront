@@ -15,7 +15,8 @@ func runDev(ctx context.Context, e *env, args []string) error {
 	strictPort := fs.Bool("strict-port", false, "fail instead of moving to another port")
 	base := fs.String("base", "/", "URL `path` the app is served under, as for build")
 	var proxies []build.Proxy
-	fs.Func("proxy", "forward `/path=target` (a URL or :port) and the paths below it to another server, such as your Go API; repeatable", func(v string) error {
+	goPkg := fs.String("go", "", "build and run the Go main `package` (such as .) with $PORT set, restarting it when its Go files change; --proxy paths without a target go to it")
+	fs.Func("proxy", "forward `/path=target` (a URL or :port) and the paths below it to another server, such as your Go API; a bare /path goes to the server of --go; repeatable", func(v string) error {
 		p, err := build.ParseProxy(v)
 		if err == nil {
 			proxies = append(proxies, p)
@@ -25,6 +26,10 @@ func runDev(ctx context.Context, e *env, args []string) error {
 	if err := parseNoArgs(fs, args); err != nil {
 		return err
 	}
+	var goServer *build.GoServer
+	if *goPkg != "" {
+		goServer = &build.GoServer{Package: *goPkg, Stdout: e.stdout, Stderr: e.stderr}
+	}
 	return build.Serve(ctx, build.DevOptions{
 		Dir:        *dir,
 		Base:       *base,
@@ -32,6 +37,7 @@ func runDev(ctx context.Context, e *env, args []string) error {
 		StrictPort: *strictPort,
 		Env:        e.environ(),
 		Proxies:    proxies,
+		Go:         goServer,
 		Logf:       e.logf,
 		Ready: func(url string) {
 			e.logf("gofront dev server ready at %s (Ctrl-C to stop)", url)
