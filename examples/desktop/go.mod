@@ -1,9 +1,9 @@
-module github.com/eukarya-inc/gofront/examples/desktop
+module github.com/reearth/gofront/examples/desktop
 
 go 1.26.0
 
 require (
-	github.com/eukarya-inc/gofront v0.0.0
+	github.com/reearth/gofront v0.0.0
 	github.com/wailsapp/wails/v3 v3.1.0
 )
 
@@ -153,9 +153,9 @@ require (
 	mvdan.cc/sh/v3 v3.12.0 // indirect
 )
 
-replace github.com/eukarya-inc/gofront => ../..
+replace github.com/reearth/gofront => ../..
 
 tool (
-	github.com/eukarya-inc/gofront/cmd/gofront
+	github.com/reearth/gofront/cmd/gofront
 	github.com/wailsapp/wails/v3/cmd/wails3
 )

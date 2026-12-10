@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eukarya-inc/gofront/internal/build"
+	"github.com/reearth/gofront/internal/build"
 )
 
 // runTest runs the frontend's unit tests in headless Chrome, as Vitest's

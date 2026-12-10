@@ -1,14 +1,14 @@
 import { afterEach, expect, test, userEvent, vi } from "gofront:test";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { GreetService } from "../bindings/github.com/eukarya-inc/gofront/examples/desktop";
+import { GreetService } from "../bindings/github.com/reearth/gofront/examples/desktop";
 import { App } from "./App";
 
 // gofront test runs this file in headless Chrome without the Go side: the
 // bindings and the Wails runtime are replaced with mocks. tests/e2e_test.go
 // runs the page against the real services.
 
-vi.mock("../bindings/github.com/eukarya-inc/gofront/examples/desktop", () => ({
+vi.mock("../bindings/github.com/reearth/gofront/examples/desktop", () => ({
   GreetService: { Greet: vi.fn(async (name: string) => `Hi, ${name}`) },
 }));
 vi.mock("@wailsio/runtime", () => ({

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eukarya-inc/gofront/internal/workers"
+	"github.com/reearth/gofront/internal/workers"
 )
 
 func TestWrite(t *testing.T) {

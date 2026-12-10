@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/eukarya-inc/gofront/internal/workers"
+	"github.com/reearth/gofront/internal/workers"
 )
 
 // GoServer is a Go program that the dev server builds, runs and restarts

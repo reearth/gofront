@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/chromedp/chromedp"
-	"github.com/eukarya-inc/gofront/e2e"
-	"github.com/eukarya-inc/gofront/web"
+	"github.com/reearth/gofront/e2e"
+	"github.com/reearth/gofront/web"
 )
 
 func TestCounter(t *testing.T) {

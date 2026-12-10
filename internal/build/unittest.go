@@ -26,8 +26,8 @@ import (
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
-	"github.com/eukarya-inc/gofront/internal/chrome"
 	"github.com/evanw/esbuild/pkg/api"
+	"github.com/reearth/gofront/internal/chrome"
 )
 
 // testRuntime is the gofront:test module that test files import.

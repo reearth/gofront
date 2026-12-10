@@ -7,7 +7,7 @@ import (
 	"testing/fstest"
 
 	"github.com/chromedp/chromedp"
-	"github.com/eukarya-inc/gofront/web"
+	"github.com/reearth/gofront/web"
 )
 
 func TestBrowser(t *testing.T) {

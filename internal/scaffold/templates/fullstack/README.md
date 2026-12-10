@@ -1,7 +1,7 @@
 # {{name}}
 
 A Go API and a React + TypeScript page, served by one binary, made with
-[gofront](https://github.com/eukarya-inc/gofront). Go is the only SDK it needs.
+[gofront](https://github.com/reearth/gofront). Go is the only SDK it needs.
 
 ```sh
 go tool gofront dev --go . --proxy /api   # page on localhost:5173; /api goes to the Go server

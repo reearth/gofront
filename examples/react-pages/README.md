@@ -23,4 +23,4 @@ The Pages workflow runs `check`, `lint` and `test` before `build`, so a type
 error, a lint violation or a broken page stops the deploy.
 
 `go.mod` points gofront at this repository with a `replace` line. In your own
-project, drop it and run `go get -tool github.com/eukarya-inc/gofront/cmd/gofront`.
+project, drop it and run `go get -tool github.com/reearth/gofront/cmd/gofront`.

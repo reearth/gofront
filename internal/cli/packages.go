@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
-	"github.com/eukarya-inc/gofront/internal/build"
-	"github.com/eukarya-inc/gofront/internal/npm"
-	"github.com/eukarya-inc/gofront/internal/pkgjson"
+	"github.com/reearth/gofront/internal/build"
+	"github.com/reearth/gofront/internal/npm"
+	"github.com/reearth/gofront/internal/pkgjson"
 )
 
 func runAdd(ctx context.Context, e *env, args []string) error {

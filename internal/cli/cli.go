@@ -12,7 +12,7 @@ import (
 	"runtime/debug"
 	"syscall"
 
-	"github.com/eukarya-inc/gofront/internal/tools"
+	"github.com/reearth/gofront/internal/tools"
 )
 
 type command struct {

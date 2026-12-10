@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/eukarya-inc/gofront/internal/npm"
+	"github.com/reearth/gofront/internal/npm"
 )
 
 //go:embed testruntime/gofront-test.d.ts

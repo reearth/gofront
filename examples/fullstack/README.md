@@ -46,4 +46,4 @@ The image is distroless and holds the binary only (about 8 MB).
 - `dist/.gitignore`: written by `--target web` and committed, so that `go build` works before
   the page is built (the page then answers 503 with a hint).
 - `go.mod` points gofront at this repository with a `replace` line. In your own project, drop it
-  and run `go get -tool github.com/eukarya-inc/gofront/cmd/gofront`.
+  and run `go get -tool github.com/reearth/gofront/cmd/gofront`.

@@ -6,14 +6,14 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/eukarya-inc/gofront/internal/build"
+	"github.com/reearth/gofront/internal/build"
 )
 
 func runBuild(_ context.Context, e *env, args []string) error {
 	fs, dir := newFlags("build", "", e)
 	outDir := fs.String("outdir", "dist", "output `directory`, relative to the project")
 	base := fs.String("base", "/", "URL `path` the site is served under, e.g. /repo/ for a GitHub Pages project site")
-	target := fs.String("target", build.TargetStatic, "`static`: for static hosts; web: to embed in a Go program served by github.com/eukarya-inc/gofront/web")
+	target := fs.String("target", build.TargetStatic, "`static`: for static hosts; web: to embed in a Go program served by github.com/reearth/gofront/web")
 	spa := fs.Bool("spa-fallback", false, "also write index.html as 404.html so that static hosts route deep links to the app")
 	noMinify := fs.Bool("no-minify", false, "do not minify")
 	sourcemap := fs.Bool("sourcemap", false, "write source maps")

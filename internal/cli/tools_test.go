@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eukarya-inc/gofront/internal/npm"
+	"github.com/reearth/gofront/internal/npm"
 )
 
 // TestToolCommandWithRelativeDir runs a fake Biome through gofront with a

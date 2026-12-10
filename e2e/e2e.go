@@ -39,8 +39,8 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
-	"github.com/eukarya-inc/gofront/internal/chrome"
-	"github.com/eukarya-inc/gofront/web"
+	"github.com/reearth/gofront/internal/chrome"
+	"github.com/reearth/gofront/web"
 )
 
 // Timeout bounds the context Browser returns, so that a selector that never

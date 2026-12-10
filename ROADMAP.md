@@ -7,7 +7,7 @@ Go SDK だけをインストールした状態から、React + TypeScript のフ
 その入口を `gofront` という一つの CLI にまとめる。
 
 ```sh
-go get -tool github.com/eukarya-inc/gofront/cmd/gofront
+go get -tool github.com/reearth/gofront/cmd/gofront
 go tool gofront init --template react
 go tool gofront add react react-dom
 go tool gofront dev
@@ -111,7 +111,7 @@ GitHub Pages で公開する React SPA。小さいが、実用上の論点が一
 
 ```
 examples/react-pages/
-├── go.mod              # tool github.com/eukarya-inc/gofront/cmd/gofront
+├── go.mod              # tool github.com/reearth/gofront/cmd/gofront
 ├── package.json
 ├── package-lock.json   # gofront add で生成
 ├── tsconfig.json
@@ -189,7 +189,7 @@ CLI を作る前に、組み合わせが成立するかを捨てるつもりの�
 
 **完了条件**: example が GitHub Pages で公開され、その CI で Node.js がセットアップされていない。
 
-**状態**: 完了（2026-12-10）。https://eukarya-inc.github.io/gofront/ で公開した。
+**状態**: 完了（2026-12-10）。https://reearth.github.io/gofront/ で公開した。
 Pages ワークフローは Node.js を `PATH` から外した状態で `install --frozen` と `build` を実行して通った。
 
 - `add` / `install` / `build` / `version` を実装した。`add` と `install` は Node.js なしで動き、
@@ -236,7 +236,7 @@ Pages ワークフローは Node.js を `PATH` から外した状態で `install
 
 **状態**: 完了（2026-12-10）。
 
-- 手順は `go run github.com/eukarya-inc/gofront/cmd/gofront@latest init myapp`、`cd myapp`、
+- 手順は `go run github.com/reearth/gofront/cmd/gofront@latest init myapp`、`cd myapp`、
   `go tool gofront dev` の 3 行になった。`go tool` は go.mod のあるディレクトリでしか使えないので、最初の
   1 回は `go run ...@latest` で起動する。`init` は `go mod init`（go.mod がなければ）と
   `go get -tool` を実行し、gofront の版には実行中の版を記録する。
@@ -302,7 +302,7 @@ npm と同等のロックファイルが生成される。
 
 **状態**: 完了（2026-12-10）。
 
-- `build --target web` と、それを配信する公開パッケージ `github.com/eukarya-inc/gofront/web` を作った。
+- `build --target web` と、それを配信する公開パッケージ `github.com/reearth/gofront/web` を作った。
   `web.Handler(embed.FS, "dist")` が、esbuild がハッシュを付けたファイルを 1 年キャッシュし、ほかは ETag で
   再検証させ、拡張子のないパスと `.html` のパスには `index.html` を返す（クライアントサイドルーティング。dev と同じ）。
 - 完了条件の達成のしかた: ページのビルドは `//go:generate go tool gofront build --target web` に置き、
@@ -313,7 +313,7 @@ npm と同等のロックファイルが生成される。
 - `dev --proxy /api=:8080`（繰り返し可）: パスとその下を、パスも Host も変えずに別サーバーへ転送する。
   WebSocket とストリーミングも通る。転送先が落ちていれば、502 で「サーバーは動いているか」を示す。
 - `test`: `dist/` を `--target web` でビルドしてから `go test`（既定は `./...`）を実行する。E2E は公開パッケージ
-  `github.com/eukarya-inc/gofront/e2e`（`Serve` と `Browser`）で、chromedp v0.24 の新しい API を使う。
+  `github.com/reearth/gofront/e2e`（`Serve` と `Browser`）で、chromedp v0.24 の新しい API を使う。
   Chrome がなければ、素の `go test` ではスキップし、`gofront test` では失敗にする。
   （Phase 7 で、`gofront test` はフロントエンドの単体テストだけを動かすように変えた。E2E は、ビルドしてから
   `go test` で動かし、`CI` があれば失敗にする。）

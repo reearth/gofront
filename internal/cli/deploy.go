@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eukarya-inc/gofront/internal/build"
-	"github.com/eukarya-inc/gofront/internal/workers"
+	"github.com/reearth/gofront/internal/build"
+	"github.com/reearth/gofront/internal/workers"
 )
 
 // runDeploy builds the frontend and the Go Worker and uploads both to

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eukarya-inc/gofront/internal/npm"
+	"github.com/reearth/gofront/internal/npm"
 )
 
 func writeFile(t *testing.T, path, content string) {

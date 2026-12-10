@@ -22,7 +22,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/eukarya-inc/gofront/web"
+	"github.com/reearth/gofront/web"
 )
 
 // dist is the page as built by go generate. On a fresh clone it holds only

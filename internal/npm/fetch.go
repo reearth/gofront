@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/eukarya-inc/gofront/internal/fsutil"
+	"github.com/reearth/gofront/internal/fsutil"
 )
 
 // withRegistry returns a copy of lf whose tarball URLs on the public

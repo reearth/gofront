@@ -1,6 +1,6 @@
 # {{name}}
 
-A React + TypeScript app made with [gofront](https://github.com/eukarya-inc/gofront).
+A React + TypeScript app made with [gofront](https://github.com/reearth/gofront).
 Go is the only SDK it needs.
 
 ```sh

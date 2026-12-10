@@ -1,4 +1,4 @@
-module github.com/eukarya-inc/gofront
+module github.com/reearth/gofront
 
 go 1.26
 

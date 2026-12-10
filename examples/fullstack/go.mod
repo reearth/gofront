@@ -1,12 +1,12 @@
-module github.com/eukarya-inc/gofront/examples/fullstack
+module github.com/reearth/gofront/examples/fullstack
 
 go 1.26
 
-tool github.com/eukarya-inc/gofront/cmd/gofront
+tool github.com/reearth/gofront/cmd/gofront
 
 require (
 	github.com/chromedp/chromedp v0.24.8
-	github.com/eukarya-inc/gofront v0.0.0
+	github.com/reearth/gofront v0.0.0
 )
 
 require (
@@ -23,4 +23,4 @@ require (
 
 // The example builds with the gofront in this repository. A project of your
 // own drops this line and requires a released version instead.
-replace github.com/eukarya-inc/gofront => ../..
+replace github.com/reearth/gofront => ../..

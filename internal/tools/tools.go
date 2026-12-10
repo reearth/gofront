@@ -19,7 +19,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 
-	"github.com/eukarya-inc/gofront/internal/npm"
+	"github.com/reearth/gofront/internal/npm"
 )
 
 // Tool describes an npm package whose platform packages hold a native binary.

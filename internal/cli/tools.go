@@ -6,9 +6,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/eukarya-inc/gofront/internal/build"
-	"github.com/eukarya-inc/gofront/internal/npm"
-	"github.com/eukarya-inc/gofront/internal/tools"
+	"github.com/reearth/gofront/internal/build"
+	"github.com/reearth/gofront/internal/npm"
+	"github.com/reearth/gofront/internal/tools"
 )
 
 // runCheck type-checks with the native tsc of TypeScript 7. With no

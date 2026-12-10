@@ -1,6 +1,6 @@
 import { Events } from "@wailsio/runtime";
 import { useEffect, useState } from "react";
-import { GreetService } from "../bindings/github.com/eukarya-inc/gofront/examples/desktop";
+import { GreetService } from "../bindings/github.com/reearth/gofront/examples/desktop";
 
 export function App() {
   const [name, setName] = useState("");

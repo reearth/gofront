@@ -1,7 +1,7 @@
 # edge
 
 A React + TypeScript page and a Go API, on Cloudflare Workers, made with
-[gofront](https://github.com/eukarya-inc/gofront). Go is the only SDK it
+[gofront](https://github.com/reearth/gofront). Go is the only SDK it
 needs: no Node.js, no Wrangler.
 
 ```sh

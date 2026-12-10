@@ -12,7 +12,7 @@ the app with esbuild, all from Go. Node.js is not needed.
 ## Start a project
 
 ```sh
-go run github.com/eukarya-inc/gofront/cmd/gofront@latest init myapp
+go run github.com/reearth/gofront/cmd/gofront@latest init myapp
 cd myapp
 go tool gofront dev
 ```
@@ -29,13 +29,13 @@ writes a desktop app (see [below](#desktop-apps-with-wails)), and
 `init --template workers` a page with a Go API on Cloudflare Workers (see
 [below](#cloudflare-workers)).
 
-While this repository is private, Go needs `GOPRIVATE=github.com/eukarya-inc/*`
+While this repository is private, Go needs `GOPRIVATE=github.com/reearth/*`
 (and git access to the repository) to fetch it.
 
 To add gofront to an existing project instead:
 
 ```sh
-go get -tool github.com/eukarya-inc/gofront/cmd/gofront
+go get -tool github.com/reearth/gofront/cmd/gofront
 go tool gofront add react react-dom
 go tool gofront add -D typescript @types/react @types/react-dom @biomejs/biome
 ```

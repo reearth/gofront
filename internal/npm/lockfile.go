@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/eukarya-inc/gofront/internal/fsutil"
+	"github.com/reearth/gofront/internal/fsutil"
 )
 
 // Lockfile is a package-lock.json with lockfileVersion 3: only the "packages"

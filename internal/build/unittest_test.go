@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eukarya-inc/gofront/internal/chrome"
+	"github.com/reearth/gofront/internal/chrome"
 )
 
 func TestFindUnitTests(t *testing.T) {

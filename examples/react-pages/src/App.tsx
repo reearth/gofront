@@ -129,7 +129,7 @@ export function App() {
       </main>
       <footer>
         Built by gofront{commit ? ` from ${commit.slice(0, 7)}` : ""} ·{" "}
-        <a href="https://github.com/eukarya-inc/gofront">Source</a>
+        <a href="https://github.com/reearth/gofront">Source</a>
       </footer>
     </Router>
   );

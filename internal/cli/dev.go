@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/eukarya-inc/gofront/internal/build"
-	"github.com/eukarya-inc/gofront/internal/npm"
-	"github.com/eukarya-inc/gofront/internal/tools"
-	"github.com/eukarya-inc/gofront/internal/workers"
+	"github.com/reearth/gofront/internal/build"
+	"github.com/reearth/gofront/internal/npm"
+	"github.com/reearth/gofront/internal/tools"
+	"github.com/reearth/gofront/internal/workers"
 )
 
 func runDev(ctx context.Context, e *env, args []string) error {

@@ -33,8 +33,8 @@ type packageJSON struct {
 
 // Abbreviated registry metadata (Accept: application/vnd.npm.install-v1+json).
 type packument struct {
-	Name     string                     `json:"name"`
-	DistTags map[string]string          `json:"dist-tags"`
+	Name     string                      `json:"name"`
+	DistTags map[string]string           `json:"dist-tags"`
 	Versions map[string]packumentVersion `json:"versions"`
 }
 

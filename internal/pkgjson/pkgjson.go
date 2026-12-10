@@ -11,7 +11,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/eukarya-inc/gofront/internal/fsutil"
+	"github.com/reearth/gofront/internal/fsutil"
 )
 
 // Dependency groups in package.json, in the order npm consults them.

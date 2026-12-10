@@ -87,7 +87,7 @@ jobs:
           # The Worker answers through gofront dev, in workerd. gofront runs
           # as its own binary, so that the kill reaches it (and it stops
           # workerd), and the first build may take a while.
-          go build -o "$RUNNER_TEMP/gofront" github.com/eukarya-inc/gofront/cmd/gofront
+          go build -o "$RUNNER_TEMP/gofront" github.com/reearth/gofront/cmd/gofront
           "$RUNNER_TEMP/gofront" dev --worker . --port 5173 --strict-port &
           dev=$!
           for i in $(seq 180); do

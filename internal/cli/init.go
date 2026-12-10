@@ -16,12 +16,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/eukarya-inc/gofront/internal/pkgjson"
-	"github.com/eukarya-inc/gofront/internal/scaffold"
+	"github.com/reearth/gofront/internal/pkgjson"
+	"github.com/reearth/gofront/internal/scaffold"
 )
 
 // toolPackage is what "go get -tool" records in the project's go.mod.
-const toolPackage = "github.com/eukarya-inc/gofront/cmd/gofront"
+const toolPackage = "github.com/reearth/gofront/cmd/gofront"
 
 func runInit(ctx context.Context, e *env, args []string) error {
 	fs, _ := newFlags("init", "[dir]", e)

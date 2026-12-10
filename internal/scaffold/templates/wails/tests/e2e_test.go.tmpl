@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/chromedp/chromedp"
-	"github.com/eukarya-inc/gofront/e2e"
+	"github.com/reearth/gofront/e2e"
 )
 
 func TestGreet(t *testing.T) {

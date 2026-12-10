@@ -1,7 +1,7 @@
 # desktop
 
 A desktop app: a Go backend and a React + TypeScript page in a native window,
-made with [Wails](https://wails.io) and [gofront](https://github.com/eukarya-inc/gofront).
+made with [Wails](https://wails.io) and [gofront](https://github.com/reearth/gofront).
 Go is the only SDK it needs, with `CGO_ENABLED=0` (see the end).
 
 Wails builds from `wails.yaml`, which is experimental in Wails and read only

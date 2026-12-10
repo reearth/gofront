@@ -1,4 +1,4 @@
-module github.com/eukarya-inc/gofront/spike/phase0
+module github.com/reearth/gofront/spike/phase0
 
 go 1.26
 
