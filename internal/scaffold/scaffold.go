@@ -25,9 +25,6 @@ var templates embed.FS
 
 var renames = map[string]string{"gitignore": ".gitignore"}
 
-// The fullstack Dockerfile fetches gofront like go get does: while the
-// repository is private, docker build needs GOPRIVATE and git access too.
-
 // bases names the template a template adds its files to, replacing the
 // base's files of the same name.
 var bases = map[string]string{"fullstack": "react", "workers": "react"}

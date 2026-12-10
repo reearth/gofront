@@ -41,9 +41,6 @@ writes a desktop app (see [below](#desktop-apps-with-wails)), and
 `init --template workers` a page with a Go API on Cloudflare Workers (see
 [below](#cloudflare-workers)).
 
-While this repository is private, Go needs `GOPRIVATE=github.com/reearth/*`
-(and git access to the repository) to fetch it.
-
 To add gofront to an existing project instead:
 
 ```sh
