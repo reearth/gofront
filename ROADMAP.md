@@ -189,7 +189,8 @@ CLI を作る前に、組み合わせが成立するかを捨てるつもりの�
 
 **完了条件**: example が GitHub Pages で公開され、その CI で Node.js がセットアップされていない。
 
-**状態**: 実装済み（2026-12-10）。GitHub Pages での公開は未確認。
+**状態**: 完了（2026-12-10）。https://eukarya-inc.github.io/gofront/ で公開した。
+Pages ワークフローは Node.js を `PATH` から外した状態で `install --frozen` と `build` を実行して通った。
 
 - `add` / `install` / `build` / `version` を実装した。`add` と `install` は Node.js なしで動き、
   example で生成したロックファイル（41 パッケージ、tsc と Biome の全プラットフォーム分を含む）は
