@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/eukarya-inc/gofront/internal/build"
@@ -21,21 +22,23 @@ import (
 // deploy builds again with its own flags. ./... also walks node_modules/,
 // which go does not skip; npm packages do not ship Go files in practice.
 func runTest(_ context.Context, e *env, args []string) error {
-	dir, rest, err := splitDirFlag(args)
+	dir, page, rest, err := splitTestFlags(args)
 	if err != nil {
 		return err
 	}
 	if len(rest) > 0 && (rest[0] == "-h" || rest[0] == "-help" || rest[0] == "--help") {
-		fmt.Fprint(e.stderr, `usage: gofront test [-C dir] [go test flags and packages]
+		fmt.Fprint(e.stderr, `usage: gofront test [-C dir] [-frontend dir] [go test flags and packages]
 
-Builds the frontend into dist/ (as build --target web, with base /) and runs
-go test, by default on ./... . Write end-to-end tests with the package
+Builds the frontend into its dist/ (as build --target web, with base /) and
+runs go test, by default on ./... . -frontend names the folder of index.html
+inside the project, such as frontend for a Wails app; go test still runs in
+the project. Write end-to-end tests with the package
 github.com/eukarya-inc/gofront/e2e; they need Chrome or Chromium.
 `)
 		return nil
 	}
 	start := time.Now()
-	if _, err := build.Build(build.Options{Dir: dir, Target: build.TargetWeb, Minify: true, Env: e.environ()}); err != nil {
+	if _, err := build.Build(build.Options{Dir: page, Target: build.TargetWeb, Minify: true, Env: e.environ()}); err != nil {
 		return err
 	}
 	e.logf("built in %s", time.Since(start).Round(time.Millisecond))
@@ -49,4 +52,29 @@ github.com/eukarya-inc/gofront/e2e; they need Chrome or Chromium.
 	}
 	env := append(e.environ(), "GOFRONT_TEST=1")
 	return tools.RunEnv(dir, goBin, append([]string{"test"}, rest...), env, os.Stdin, e.stdout, e.stderr)
+}
+
+// splitTestFlags takes -C and -frontend, in either order, off the front of
+// args and returns the project folder, the folder of index.html and the
+// arguments for go test. -frontend names the folder of index.html relative
+// to -C, for projects such as Wails apps that keep the page in frontend/ and
+// the Go module at the top.
+func splitTestFlags(args []string) (dir, page string, rest []string, err error) {
+	dir, front, rest := ".", ".", args
+	for {
+		before := len(rest)
+		if dir, rest, err = splitLeadingFlag(rest, "C", dir); err != nil {
+			return "", "", nil, err
+		}
+		if front, rest, err = splitLeadingFlag(rest, "frontend", front); err != nil {
+			return "", "", nil, err
+		}
+		if len(rest) == before {
+			break
+		}
+	}
+	if filepath.IsAbs(front) {
+		return dir, front, rest, nil
+	}
+	return dir, filepath.Join(dir, front), rest, nil
 }

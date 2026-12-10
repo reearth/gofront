@@ -70,7 +70,7 @@ jobs:
           cache-dependency-path: |
             go.sum
             examples/desktop/go.sum
-      - name: Install, type-check, lint and build with Go only
+      - name: Install, type-check, lint, test and build with Go only
         run: |
           export PATH="$(go env GOROOT)/bin:/usr/bin:/bin"
           if command -v node || command -v npm; then
@@ -78,6 +78,7 @@ jobs:
             exit 1
           fi
           (cd frontend && go tool gofront install --frozen && go tool gofront check && go tool gofront lint --reporter=github)
+          go tool gofront test -frontend frontend -tags purego ./...
           export WAILS_EXP_USE_WAKE=1 CGO_ENABLED=0
           # wails.yaml installs again without --frozen; the frozen install
           # above has already checked the lock against package.json.

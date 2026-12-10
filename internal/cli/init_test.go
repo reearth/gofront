@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -36,5 +37,27 @@ func TestImportPath(t *testing.T) {
 	}
 	if !pseudoVersion.MatchString("v3.1.1-0.20261209001712-1e51823e308e") || pseudoVersion.MatchString("v3.1.0") {
 		t.Error("pseudoVersion")
+	}
+}
+
+func TestSplitTestFlags(t *testing.T) {
+	abs, _ := filepath.Abs("x")
+	for _, c := range []struct {
+		args            []string
+		dir, page, rest string
+	}{
+		{nil, ".", ".", ""},
+		{[]string{"-C", "proj", "-frontend", "frontend", "-run", "X"}, "proj", filepath.Join("proj", "frontend"), "-run X"},
+		{[]string{"-frontend=frontend", "-C=proj", "./..."}, "proj", filepath.Join("proj", "frontend"), "./..."},
+		{[]string{"-frontend", abs}, ".", abs, ""},
+		{[]string{"-v"}, ".", ".", "-v"},
+	} {
+		dir, page, rest, err := splitTestFlags(c.args)
+		if err != nil || dir != c.dir || page != c.page || strings.Join(rest, " ") != c.rest {
+			t.Errorf("splitTestFlags(%q) = %s %s %q %v", c.args, dir, page, rest, err)
+		}
+	}
+	if _, _, _, err := splitTestFlags([]string{"-frontend"}); err == nil {
+		t.Error("-frontend without a value accepted")
 	}
 }

@@ -98,7 +98,7 @@ func TestWriteWails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"main.go", "greetservice.go", "wails.yaml", ".gitignore", "frontend/package.json", "frontend/dist/.gitignore", "frontend/src/App.tsx"} {
+	for _, want := range []string{"main.go", "greetservice.go", "wails.yaml", ".gitignore", "frontend/package.json", "frontend/dist/.gitignore", "frontend/src/App.tsx", "tests/e2e_test.go"} {
 		if !slices.Contains(files, want) {
 			t.Errorf("%s not written (files: %v)", want, files)
 		}

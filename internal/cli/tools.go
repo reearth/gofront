@@ -45,19 +45,24 @@ func runTool(_ context.Context, e *env, t tools.Tool, fixed, args []string) erro
 
 // splitDirFlag takes "-C dir" (or -C=dir, --C ...) off the front of args.
 func splitDirFlag(args []string) (dir string, rest []string, err error) {
-	dir = "."
-	if len(args) == 0 {
-		return dir, args, nil
+	return splitLeadingFlag(args, "C", ".")
+}
+
+// splitLeadingFlag takes the flag -name value (or -name=value) off the
+// front of args, returning def when args do not start with it.
+func splitLeadingFlag(args []string, name, def string) (value string, rest []string, err error) {
+	if len(args) == 0 || !strings.HasPrefix(args[0], "-") {
+		return def, args, nil
 	}
-	name, value, hasValue := strings.Cut(strings.TrimLeft(args[0], "-"), "=")
-	if !strings.HasPrefix(args[0], "-") || name != "C" {
-		return dir, args, nil
+	n, v, hasValue := strings.Cut(strings.TrimLeft(args[0], "-"), "=")
+	if n != name {
+		return def, args, nil
 	}
 	if hasValue {
-		return value, args[1:], nil
+		return v, args[1:], nil
 	}
 	if len(args) < 2 {
-		return "", nil, fmt.Errorf("%w: -C needs a directory", errUsage)
+		return "", nil, fmt.Errorf("%w: -%s needs a directory", errUsage, name)
 	}
 	return args[1], args[2:], nil
 }

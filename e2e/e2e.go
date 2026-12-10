@@ -21,13 +21,17 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -53,10 +57,150 @@ func Serve(t testing.TB, h http.Handler) string {
 	if res, err := http.Get(srv.URL + "/"); err == nil {
 		res.Body.Close()
 		if res.Header.Get(web.NotBuiltHeader) != "" {
-			stop(t, "the frontend is not built: run \"go tool gofront test\", which builds it first")
+			stop(t, "the frontend is not built: run \"go tool gofront test\" (with -frontend when the page is in a subfolder), which builds it first")
 		}
 	}
 	return srv.URL
+}
+
+// ServeProgram builds the Go main package pkg (relative to the test's
+// folder, as for go build) with buildFlags, runs it with the number of a
+// free port in the environment variable portEnv, and returns its URL, without
+// a trailing slash, once it listens there. The program is interrupted (on
+// Windows, killed) when the test ends, and its output goes to the test log.
+//
+// The program inherits the test's environment, which can change what it
+// does (a Wails app, for one, follows FRONTEND_DEVSERVER_URL); clear such
+// variables with t.Setenv first. On Linux the program dies with the test
+// binary; elsewhere a test binary that is killed leaves it running.
+//
+// It is for programs that serve the app themselves, such as a Wails app in
+// server mode:
+//
+//	url := e2e.ServeProgram(t, ".", "WAILS_SERVER_PORT", "-tags", "server")
+//
+// As Serve does, it stops the test when the frontend is not built, when the
+// program answers / with web.Handler's 503 or with 404. A program that
+// answers with a page of its own then (Wails does) needs RequireBuilt.
+func ServeProgram(t testing.TB, pkg, portEnv string, buildFlags ...string) string {
+	t.Helper()
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("go not found on PATH: %v", err)
+	}
+	bin := filepath.Join(t.TempDir(), "app")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	build := exec.Command(goBin, append(append([]string{"build"}, buildFlags...), "-o", bin, pkg)...)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build %s: %v\n%s", pkg, err, out)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+
+	// Another process may take the port before the program does; the
+	// program then fails to listen and the test says so.
+	cmd := exec.Command(bin)
+	cmd.Env = append(os.Environ(), portEnv+"="+port)
+	cmd.SysProcAttr = sysProcAttr()
+	log := &logWriter{t: t}
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	var waitErr error // set before exited closes
+	go func() {
+		waitErr = cmd.Wait()
+		close(exited)
+	}()
+	t.Cleanup(func() {
+		if runtime.GOOS == "windows" {
+			cmd.Process.Kill()
+		} else {
+			cmd.Process.Signal(os.Interrupt)
+		}
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+			cmd.Process.Kill()
+			<-exited
+		}
+		log.close()
+	})
+
+	url := "http://localhost:" + port
+	client := &http.Client{Timeout: 5 * time.Second}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		res, err := client.Get(url + "/")
+		if err == nil {
+			res.Body.Close()
+			if res.Header.Get(web.NotBuiltHeader) != "" || res.StatusCode == http.StatusNotFound {
+				stop(t, "the frontend is not built: run \"go tool gofront test\" (with -frontend when the page is in a subfolder), which builds it first")
+			}
+			return url
+		}
+		select {
+		case <-exited:
+			t.Fatalf("%s exited before listening on $%s: %v", pkg, portEnv, waitErr)
+		case <-time.After(100 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s does not listen on $%s (%s) after 30s", pkg, portEnv, port)
+		}
+	}
+}
+
+// logWriter passes a program's output to the test log, line by line, until
+// the test's cleanup closes it.
+type logWriter struct {
+	t      testing.TB
+	mu     sync.Mutex
+	buf    []byte
+	closed bool
+}
+
+func (w *logWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return len(p), nil
+	}
+	w.buf = append(w.buf, p...)
+	for {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 {
+			break
+		}
+		w.t.Log(string(w.buf[:i]))
+		w.buf = w.buf[i+1:]
+	}
+	return len(p), nil
+}
+
+func (w *logWriter) close() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.buf) > 0 {
+		w.t.Log(string(w.buf))
+	}
+	w.closed = true
+}
+
+// RequireBuilt stops the test, as Serve does for an unbuilt frontend, when
+// the file at path (the built index.html, say) does not exist.
+func RequireBuilt(t testing.TB, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); err != nil {
+		stop(t, "the frontend is not built ("+path+" is missing): run \"go tool gofront test\" (with -frontend when the page is in a subfolder), which builds it first")
+	}
 }
 
 // stop skips the test, or fails it under gofront test.

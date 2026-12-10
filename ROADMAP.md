@@ -376,7 +376,12 @@ AppImage など）、署名、アップデーターまで持っていて、作�
   `CGO_ENABLED=0` で作った .app が起動する。Wails のサーバーモード（`-tags server`）でブラウザから開き、
   Go のメソッド呼び出しとイベントが動く。Windows の exe と Linux のバイナリはビルドだけ確かめ、
   実行はしていない。
-- 未着手: テンプレートでの E2E テスト（サーバーモードで `e2e` パッケージを使えそう）。
+- E2E: テンプレートの `tests/` に、アプリを Wails のサーバービルド（`-tags server`）で動かして headless Chrome で
+  操作するテストを置く。Wails の公式ガイドが Playwright で勧めるのと同じ形を、Go だけでやる。そのために
+  `e2e.ServeProgram`（Go のプログラムをビルドして空きポートで起動する）と `e2e.RequireBuilt`、
+  `gofront test -frontend frontend`（ページのフォルダとモジュールのフォルダが違うとき）を足した。
+  テストを別パッケージに置くのは、package main のテストバイナリ（デスクトップ用のビルド）を作らないため。
+  `go test ./...` は package main もコンパイルするので、C コンパイラなしでは `-tags purego` を付ける。
 
 ### 後続フェーズ（IDEA の範囲）
 

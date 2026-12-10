@@ -56,7 +56,7 @@ as they are, and the output goes to `dist/`.
 | `gofront check [tsc args]` | Type-check with TypeScript 7 (`typescript@7` or later in devDependencies) |
 | `gofront lint [biome args]` | Run `biome check`: lint rules, formatting and import order, without writing. `--write` applies safe fixes |
 | `gofront fmt [biome args]` | Format and sort imports in place (`biome check --write --linter-enabled=false`) |
-| `gofront test [go test args]` | Build the app into `dist/` (as `--target web`) and run `go test` (`./...` by default), for end-to-end tests in headless Chrome |
+| `gofront test [-frontend dir] [go test args]` | Build the app into its `dist/` (as `--target web`; `-frontend` names the folder of `index.html` when it is not the project folder) and run `go test` (`./...` by default), for end-to-end tests in headless Chrome |
 
 Every command takes `-C <dir>` to run in another directory (for `init`, the
 directory a relative `dir` is relative to). `check`, `lint`, `fmt` and `test`
@@ -141,6 +141,9 @@ CGO_ENABLED=0 go tool wails3 build -targets darwin/arm64,windows/amd64,linux/amd
 - Under `wails3 dev`, `gofront dev` listens on the port Wails gives it in `WAILS_VITE_PORT`.
 - gofront does what Wails's Vite plugin does for typed events: when `bindings/` has the
   generated event types, the runtime loads them.
+- `tests/` has an end-to-end test that runs the app as Wails's server build (`-tags server`)
+  with `e2e.ServeProgram` and clicks through the bindings to Go in headless Chrome:
+  `go tool gofront test -frontend frontend -tags purego ./...`.
 - With `CGO_ENABLED=0`, Wails builds macOS and Linux apps with its experimental `purego`
   backend, so no C compiler is needed. Linux still needs GTK 4 and WebKitGTK 6 to run the app.
 

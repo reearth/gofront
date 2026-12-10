@@ -22,6 +22,19 @@ go tool gofront lint     # lint and check formatting (Biome); fmt formats
 go tool gofront add <package>
 ```
 
+`tests/` has an end-to-end test: it runs the app as Wails's server build
+(`-tags server`, the window's content over HTTP) and drives it in headless
+Chrome, so a click goes through the bindings to the Go service. Run it from
+the top folder, which builds the page first:
+
+```sh
+go tool gofront test -frontend frontend -tags purego ./...
+```
+
+`-tags purego` lets go test compile the app's own package (and its unit
+tests, when you add some) without a C compiler, as `CGO_ENABLED=0` does for
+`wails3 build`.
+
 The methods of `GreetService` are callable from the page through
 `frontend/bindings`, which Wails generates from the Go code on every build
 (`go tool wails3 generate bindings -ts -i` does it by hand).
