@@ -1,10 +1,22 @@
 # gofront
 
-Develop and build TypeScript / React frontends with Go as the only SDK you install.
+**Ship React apps with nothing but Go.**
 
-gofront is one command for the frontend toolchain. It resolves npm dependencies
-and writes an npm-compatible `package-lock.json`, installs packages, and bundles
-the app with esbuild, all from Go. Node.js is not needed.
+The whole frontend toolchain in one `go tool` command. No Node.js, no npm: if you have Go,
+you have everything.
+
+| Instead of | Run |
+| --- | --- |
+| `npm install`, `npm add` | `go tool gofront install`, `go tool gofront add` |
+| `vite dev`, `vite build` | `go tool gofront dev`, `go tool gofront build` |
+| `tsc --noEmit` | `go tool gofront check` |
+| ESLint and Prettier | `go tool gofront lint`, `go tool gofront fmt` |
+| Vitest (browser mode) | `go tool gofront test` |
+| `wrangler dev`, `wrangler deploy` | `go tool gofront dev --worker .`, `go tool gofront deploy` |
+
+It installs from the npm registry into an npm-compatible `package-lock.json`, bundles with
+esbuild, type-checks with TypeScript 7 and lints with Biome, all driven from Go. The page can
+ship as a static site, inside your Go binary, in a Wails desktop app, or on Cloudflare Workers.
 
 > Status: early development. Commands and flags may still change. `deploy` to Cloudflare
 > Workers is new and has not yet been tried against a real account.
