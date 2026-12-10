@@ -1,0 +1,84 @@
+:root {
+  --fg: #1d2433;
+  --muted: #5b6475;
+  --accent: #00758f;
+  --line: #e3e6ec;
+  color-scheme: light;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.6;
+  color: var(--fg);
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem;
+}
+
+.lead,
+.empty {
+  color: var(--muted);
+}
+
+form {
+  display: flex;
+  gap: 0.5rem;
+  margin: 1.5rem 0 1rem;
+}
+
+input:not([type]) {
+  flex: 1;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+}
+
+button {
+  padding: 0.5rem 1rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.todos {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.todo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.todo label {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.todo.done label {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.todo button {
+  padding: 0 0.6rem;
+  background: none;
+  color: var(--muted);
+}
+
+.error {
+  color: #b42318;
+}

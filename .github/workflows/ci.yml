@@ -16,6 +16,40 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
-      - run: test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
+      - run: test -z "$(gofmt -l cmd internal web e2e)" || { gofmt -l cmd internal web e2e; exit 1; }
       - run: go vet ./...
+      # The e2e package's own test drives the runner's Chrome.
       - run: go test ./...
+
+  # examples/fullstack: a Go API and a React page in one binary and one
+  # container image, built with Go as the only SDK.
+  fullstack:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/fullstack
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            examples/fullstack/go.sum
+      - name: Install, type-check, lint, test and build with Go only
+        run: |
+          # /usr/bin keeps the runner's Chrome for the end-to-end tests.
+          export PATH="$(go env GOROOT)/bin:/usr/bin:/bin"
+          if command -v node || command -v npm; then
+            echo "::error::Node.js is still on PATH; this build would not prove anything"
+            exit 1
+          fi
+          go tool gofront install --frozen
+          go tool gofront check
+          go tool gofront lint --reporter=github
+          go tool gofront test
+          go generate ./...
+          go build -o "$RUNNER_TEMP/fullstack" .
+      - name: Build the container image
+        working-directory: .
+        run: docker build -f examples/fullstack/Dockerfile .

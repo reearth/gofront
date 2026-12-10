@@ -44,7 +44,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v6.0.0
 
-      - name: Install, type-check, lint and build with Go only
+      - name: Install, type-check, lint, test and build with Go only
         env:
           # "/<repo>" on a project site, empty on a user or custom-domain site.
           # Pull requests do not configure Pages; they build as a project site.
@@ -59,6 +59,7 @@ jobs:
           go tool gofront install --frozen
           go tool gofront check
           go tool gofront lint --reporter=github
+          go tool gofront test
           go tool gofront build --base "$BASE_PATH/" --spa-fallback
 
       - if: github.event_name != 'pull_request'

@@ -3,11 +3,14 @@ package build
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -33,6 +36,72 @@ type DevOptions struct {
 	// Ready is called with the app's URL once the first build is done and
 	// the server listens.
 	Ready func(url string)
+	// Proxies forward requests to other servers, such as the Go API the app
+	// calls, so that the page and the API share an origin as in production.
+	Proxies []Proxy
+}
+
+// Proxy forwards the requests whose URL path is Path or below it
+// (Path + "/...") to Target, keeping the path: with Path "/api" and Target
+// http://localhost:8080, /api/todos goes to http://localhost:8080/api/todos.
+// The Host header stays the dev server's, as Vite does by default, so that
+// the API sees the origin the browser uses (CSRF checks, absolute URLs);
+// X-Forwarded-* are set. WebSocket upgrades and streamed responses pass
+// through.
+type Proxy struct {
+	Path   string
+	Target *url.URL
+}
+
+// ParseProxy reads "/path=target" as for gofront dev --proxy. The target is
+// a URL, or ":port" for http://localhost:port.
+func ParseProxy(s string) (Proxy, error) {
+	prefix, target, ok := strings.Cut(s, "=")
+	if !ok {
+		return Proxy{}, fmt.Errorf("proxy %q: want /path=http://host:port", s)
+	}
+	prefix = strings.TrimRight(prefix, "/")
+	if !strings.HasPrefix(prefix, "/") {
+		return Proxy{}, fmt.Errorf("proxy %q: the path must start with / and not be / itself", s)
+	}
+	if prefix == eventsPath || strings.HasPrefix(eventsPath, prefix+"/") {
+		return Proxy{}, fmt.Errorf("proxy %q: %s is the dev server's own", s, eventsPath)
+	}
+	if strings.HasPrefix(target, ":") {
+		target = "http://localhost" + target
+	}
+	u, err := url.Parse(target)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return Proxy{}, fmt.Errorf("proxy %q: the target must be an http(s) URL or :port", s)
+	}
+	if strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+		return Proxy{}, fmt.Errorf("proxy %q: the target is a server, without a path: the request path is kept as it is", s)
+	}
+	u.Path = ""
+	return Proxy{Path: prefix, Target: u}, nil
+}
+
+func (p Proxy) matches(urlPath string) bool {
+	return urlPath == p.Path || strings.HasPrefix(urlPath, p.Path+"/")
+}
+
+// reverseProxy forwards to p.Target, reporting an unreachable target in
+// the response and the log.
+func (p Proxy) reverseProxy(logf func(string, ...any)) http.Handler {
+	return &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(p.Target)
+			r.Out.Host = r.In.Host
+			r.SetXForwarded()
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+				return // the browser went away (a reload, say), not the server
+			}
+			logf("proxy %s %s -> %s: %v", r.Method, r.URL.Path, p.Target, err)
+			http.Error(w, fmt.Sprintf("gofront dev: %s did not answer (%v). Is the server running?", p.Target, err), http.StatusBadGateway)
+		},
+	}
 }
 
 // eventsPath is where pages listen for reloads, outside any base.
@@ -70,6 +139,14 @@ func Serve(ctx context.Context, opts DevOptions) error {
 	}
 	if opts.Logf == nil {
 		opts.Logf = func(string, ...any) {}
+	}
+	for _, p := range opts.Proxies {
+		// The app lives at base and its files at base + "assets/".
+		for _, own := range []string{base, base + "assets/"} {
+			if strings.HasPrefix(own, p.Path+"/") {
+				return fmt.Errorf("proxy %s would hide the app's own %s", p.Path, own)
+			}
+		}
 	}
 	s := &devServer{
 		dir: dir, base: base, opts: opts,
@@ -407,9 +484,19 @@ func (s *devServer) stamp() stamp {
 }
 
 func (s *devServer) handler(done <-chan struct{}) http.Handler {
+	proxies := make([]http.Handler, len(s.opts.Proxies))
+	for i, p := range s.opts.Proxies {
+		proxies[i] = p.reverseProxy(s.opts.Logf)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
 		p := r.URL.Path
+		for i, px := range s.opts.Proxies {
+			if px.matches(p) {
+				proxies[i].ServeHTTP(w, r)
+				return
+			}
+		}
+		w.Header().Set("Cache-Control", "no-store")
 		if p == eventsPath {
 			s.serveEvents(w, r, done)
 			return

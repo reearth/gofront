@@ -148,8 +148,14 @@ func (e *ExitError) Error() string { return fmt.Sprintf("exit status %d", e.Code
 // signalling it again would turn its own clean stop into an abort. gofront
 // does not forward SIGTERM either; the tools run for seconds, not minutes.
 func Run(dir, bin string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return RunEnv(dir, bin, args, nil, stdin, stdout, stderr)
+}
+
+// RunEnv is Run with env as the environment (nil: gofront's own).
+func RunEnv(dir, bin string, args, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
+	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	err := cmd.Run()
 	var ee *exec.ExitError

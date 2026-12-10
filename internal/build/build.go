@@ -7,6 +7,7 @@ package build
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -35,12 +36,33 @@ type Options struct {
 	// as GitHub Pages serve for unknown paths, so that deep links reach the
 	// client-side router.
 	SPAFallback bool
-	Minify      bool
-	Sourcemap   bool
+	// Target is TargetStatic (the default) or TargetWeb.
+	Target    string
+	Minify    bool
+	Sourcemap bool
 	// Env holds environment variables; those starting with EnvPrefix are
 	// exposed. Typically os.Environ().
 	Env []string
 }
+
+// Build targets.
+const (
+	// TargetStatic is for static hosts such as GitHub Pages.
+	TargetStatic = "static"
+	// TargetWeb is for embedding in a Go program served by the web package
+	// (gofront/web). The output folder gets a .gitignore that keeps the
+	// folder, and only that file, in the repository, so that
+	// "//go:embed all:dist" compiles on a fresh clone before any build.
+	TargetWeb = "web"
+)
+
+// webGitignore is the .gitignore of a TargetWeb build.
+const webGitignore = `# Written by "gofront build --target web". Commit this file: it keeps this
+# folder in the repository, so that //go:embed compiles before the frontend
+# is built. The build output itself stays out of git.
+*
+!.gitignore
+`
 
 // File is one output file.
 type File struct {
@@ -74,6 +96,15 @@ func Build(opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	switch opts.Target {
+	case "", TargetStatic:
+	case TargetWeb:
+		if opts.SPAFallback {
+			return nil, fmt.Errorf("--spa-fallback is for static hosts; with --target web the Go server routes deep links to the app")
+		}
+	default:
+		return nil, fmt.Errorf("unknown target %q (want %s or %s)", opts.Target, TargetStatic, TargetWeb)
+	}
 
 	htmlBytes, err := os.ReadFile(filepath.Join(dir, "index.html"))
 	if err != nil {
@@ -85,7 +116,7 @@ func Build(opts Options) (*Result, error) {
 		return nil, err
 	}
 
-	if err := os.RemoveAll(outDir); err != nil {
+	if err := clearOutDir(outDir); err != nil {
 		return nil, err
 	}
 	// public/ first, so that a built file wins over a stray public file of the
@@ -121,6 +152,11 @@ func Build(opts Options) (*Result, error) {
 	}
 	if opts.SPAFallback {
 		if err := os.WriteFile(filepath.Join(outDir, "404.html"), []byte(html), 0o644); err != nil {
+			return nil, err
+		}
+	}
+	if opts.Target == TargetWeb {
+		if err := os.WriteFile(filepath.Join(outDir, ".gitignore"), []byte(webGitignore), 0o644); err != nil {
 			return nil, err
 		}
 	}
@@ -363,4 +399,26 @@ func summarize(outDir string) (*Result, error) {
 	})
 	sort.Slice(r.Files, func(i, j int) bool { return r.Files[i].Path < r.Files[j].Path })
 	return r, err
+}
+
+// clearOutDir empties outDir but keeps its .gitignore, which a web build
+// commits so that //go:embed has a folder to match: a failed build, or a
+// static one in the same project, must not delete it.
+func clearOutDir(outDir string) error {
+	entries, err := os.ReadDir(outDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Name() == ".gitignore" {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(outDir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }

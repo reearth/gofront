@@ -199,3 +199,48 @@ func TestBuildPackageResolution(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildTargetWeb(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"index.html":  `<html><head></head><body><script type="module" src="/src/main.ts"></script></body></html>`,
+		"src/main.ts": "console.log(1);\n",
+	} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Build(Options{Dir: dir, Target: TargetWeb}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "dist", ".gitignore"))
+	if err != nil || !strings.Contains(string(b), "!.gitignore") {
+		t.Errorf("dist/.gitignore = %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dist", "404.html")); err == nil {
+		t.Error("a web build wrote 404.html")
+	}
+	if _, err := Build(Options{Dir: dir, Target: TargetWeb, SPAFallback: true}); err == nil {
+		t.Error("--spa-fallback with --target web was accepted")
+	}
+	if _, err := Build(Options{Dir: dir, Target: "desktop"}); err == nil {
+		t.Error("an unknown target was accepted")
+	}
+	// A static build, or a failed one, keeps the committed .gitignore.
+	if _, err := Build(Options{Dir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "src/main.ts"), []byte("syntax error("), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Build(Options{Dir: dir, Target: TargetWeb}); err == nil {
+		t.Error("a broken build succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dist", ".gitignore")); err != nil {
+		t.Errorf("dist/.gitignore is gone: %v", err)
+	}
+}

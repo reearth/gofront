@@ -300,6 +300,27 @@ npm と同等のロックファイルが生成される。
 
 **完了条件**: `go build` 一回で、フロントエンド込みの単一バイナリができる。
 
+**状態**: 完了（2026-12-10）。
+
+- `build --target web` と、それを配信する公開パッケージ `github.com/eukarya-inc/gofront/web` を作った。
+  `web.Handler(embed.FS, "dist")` が、esbuild がハッシュを付けたファイルを 1 年キャッシュし、ほかは ETag で
+  再検証させ、拡張子のないパスと `.html` のパスには `index.html` を返す（クライアントサイドルーティング。dev と同じ）。
+- 完了条件の達成のしかた: ページのビルドは `//go:generate go tool gofront build --target web` に置き、
+  `go generate` のあと `go build` 一回で、ページ込みの単一バイナリになる。`go build` はページを作れないので、
+  ビルドを Go のコマンドに寄せるにはこの 2 段が要る。代わりに、`--target web` は `dist/.gitignore`
+  （ビルド結果を無視し、自分だけ残す）を書く。これをコミットすれば、クローン直後でも `//go:embed all:dist` が
+  通り、`go build` や `go vet` が失敗しない。その状態のページは、ビルド方法を示す 503 を返す。
+- `dev --proxy /api=:8080`（繰り返し可）: パスとその下を、パスも Host も変えずに別サーバーへ転送する。
+  WebSocket とストリーミングも通る。転送先が落ちていれば、502 で「サーバーは動いているか」を示す。
+- `test`: `dist/` を `--target web` でビルドしてから `go test`（既定は `./...`）を実行する。E2E は公開パッケージ
+  `github.com/eukarya-inc/gofront/e2e`（`Serve` と `Browser`）で、chromedp v0.24 の新しい API を使う。
+  Chrome がなければ、素の `go test` ではスキップし、`gofront test` では失敗にする。
+- 2 つ目の example `examples/fullstack`: Go の JSON API と React の Todo アプリ。distroless のイメージは約 8 MB。
+  CI で、Node.js を PATH から外したまま install、check、lint、test（API テストと Chrome での E2E）、
+  `go generate`、`go build`、`docker build` まで行う。react-pages にも E2E を足し、Pages の workflow で実行する。
+- 未着手: `dev` から Go サーバーを起動・再起動する機能（今は `go run .` を別に動かす）、`init` の fullstack テンプレート、
+  レスポンスの圧縮。
+
 ### 後続フェーズ（IDEA の範囲）
 
 Phase 5 までの CLI 体系の上に、`build --target` を増やす形で追加する。

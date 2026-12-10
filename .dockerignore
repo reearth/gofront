@@ -1,0 +1,6 @@
+# The context of examples/fullstack/Dockerfile is the repository root.
+.git
+**/node_modules
+**/dist/*
+!**/dist/.gitignore
+tmp

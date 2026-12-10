@@ -6,8 +6,8 @@ gofront is one command for the frontend toolchain. It resolves npm dependencies
 and writes an npm-compatible `package-lock.json`, installs packages, and bundles
 the app with esbuild, all from Go. Node.js is not needed.
 
-> Status: early development (Phase 4 of the [roadmap](ROADMAP.md) is done).
-> `init`, `dev`, `add`, `remove`, `update`, `install`, `build`, `check`, `lint` and `fmt` work.
+> Status: early development (Phase 5 of the [roadmap](ROADMAP.md) is done).
+> `init`, `dev`, `add`, `remove`, `update`, `install`, `build`, `check`, `lint`, `fmt` and `test` work.
 
 ## Start a project
 
@@ -42,19 +42,20 @@ as they are, and the output goes to `dist/`.
 | Command | What it does |
 | --- | --- |
 | `gofront init [--template react] [--module path] [--no-install] [dir]` | Write a new project into `dir` (default: the current directory), add gofront to its `go.mod` and install packages. An existing `README.md` or `.gitignore` is kept; any other file in the way stops it |
-| `gofront dev [--port 5173] [--strict-port] [--host localhost] [--base /]` | Serve the app from memory, rebuilding on change and reloading open pages. Build errors show over the page; unknown paths without an extension get the app, for client-side routing |
+| `gofront dev [--port 5173] [--strict-port] [--host localhost] [--base /] [--proxy /api=:8080]...` | Serve the app from memory, rebuilding on change and reloading open pages. Build errors show over the page; unknown paths without an extension get the app, for client-side routing. `--proxy` forwards a path and everything below it, unchanged and with the same `Host`, to another server such as your Go API |
 | `gofront add [-D \| -O] [-E] <pkg>[@<range or tag>]...` | Add packages to `package.json`, update the lock, install |
 | `gofront remove <pkg>...` | Remove packages from `package.json` (`peerDependencies` included), the lock and `node_modules/` |
 | `gofront update [--latest] [pkg...]` | Move the named packages (all without names) to the newest versions their ranges allow. `--latest` goes beyond the range and saves `^<latest>` in `package.json` (`peerDependencies` keep their ranges) |
 | `gofront install [--frozen]` | Install from `package-lock.json`, resolving it first if `package.json` changed. `--frozen` fails instead (for CI) |
-| `gofront build [--base /repo/] [--spa-fallback] [--outdir dist]` | Bundle into `dist/` with hashed file names |
+| `gofront build [--base /repo/] [--spa-fallback] [--outdir dist] [--target static\|web]` | Bundle into `dist/` with hashed file names. `--target web` is for embedding in a Go program (see below) |
 | `gofront check [tsc args]` | Type-check with TypeScript 7 (`typescript@7` or later in devDependencies) |
 | `gofront lint [biome args]` | Run `biome check`: lint rules, formatting and import order, without writing. `--write` applies safe fixes |
 | `gofront fmt [biome args]` | Format and sort imports in place (`biome check --write --linter-enabled=false`) |
+| `gofront test [go test args]` | Build the app into `dist/` (as `--target web`) and run `go test` (`./...` by default), for end-to-end tests in headless Chrome |
 
 Every command takes `-C <dir>` to run in another directory (for `init`, the
-directory a relative `dir` is relative to). `check`, `lint` and
-`fmt` take it only as the first argument and pass the rest to the tool, exiting
+directory a relative `dir` is relative to). `check`, `lint`, `fmt` and `test`
+take it only as the first argument and pass the rest to the tool, exiting
 with the tool's exit code.
 
 `check`, `lint` and `fmt` run the native binaries that `typescript` and
@@ -72,6 +73,63 @@ their JavaScript wrappers, so they also work without Node.js.
 
 There is no configuration file: the layout is fixed by convention and the rest
 is command-line flags.
+
+## A Go server with the frontend inside
+
+Build with `--target web` and serve the result with the
+[`web`](web) package; `go build` then makes one binary holding both the API
+and the page:
+
+```go
+//go:generate go tool gofront build --target web
+
+//go:embed all:dist
+var dist embed.FS
+
+func main() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/todos", listTodos)
+	mux.Handle("/", web.Handler(dist, "dist"))
+	log.Fatal(http.ListenAndServe(":8080", mux))
+}
+```
+
+```sh
+go generate && go build    # page, then binary
+```
+
+- `web.Handler` caches the files esbuild named with a hash for a year and revalidates the rest
+  with ETags, sends `index.html` for missing paths without an extension or ending in `.html`
+  (client-side routes, as in `dev`), and answers 404 for other missing files.
+- `--target web` writes `dist/.gitignore`, which ignores the build but keeps itself. Commit it:
+  then `//go:embed all:dist` compiles on a fresh clone, and the page answers 503 with a hint
+  until the frontend is built.
+- In development, run the API (`go run .`) and `go tool gofront dev --proxy /api=:8080`; the page
+  reloads on edits and calls the API on its own origin, as in production.
+
+## End-to-end tests
+
+The [`e2e`](e2e) package runs Go tests against the app in headless Chrome with
+[chromedp](https://github.com/chromedp/chromedp):
+
+```go
+func TestTodos(t *testing.T) {
+	url := e2e.Serve(t, newHandler()) // or web.Handler(os.DirFS("."), "dist") for a static app
+	ctx := e2e.Browser(t)
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(url+"/"),
+		chromedp.Click(chromedp.CSS("button.counter")),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+```
+
+`go tool gofront test` builds `dist/` (with base `/`, replacing what is there)
+and runs `go test`. Chrome or Chromium must be installed (`GOFRONT_CHROME`
+names another binary). Without Chrome, or with the frontend not built, plain
+`go test` skips these tests and `gofront test` fails them. There is no runner for
+JavaScript unit tests, which would need Node.js.
 
 ### npm compatibility
 
@@ -104,8 +162,11 @@ Known differences from npm, which leave a valid tree but possibly another layout
 - Only module scripts in `index.html` are bundled. A `<link rel="stylesheet" href="/src/...">` is not; import CSS from your TypeScript instead.
 - No code splitting yet: `import()` works, but everything ends up in one bundle.
 
-## Example
+## Examples
 
-[`examples/react-pages`](examples/react-pages) is a React app that
-[the Pages workflow](.github/workflows/pages.yml) builds with gofront, with
-Node.js removed from `PATH`, and deploys to GitHub Pages.
+- [`examples/react-pages`](examples/react-pages) is a React app that
+  [the Pages workflow](.github/workflows/pages.yml) tests and builds with gofront, with
+  Node.js removed from `PATH`, and deploys to GitHub Pages.
+- [`examples/fullstack`](examples/fullstack) is a todo app: a Go JSON API and a React page in one
+  binary and an 8 MB distroless container image. [CI](.github/workflows/ci.yml) tests it in
+  headless Chrome and builds the image, also without Node.js.
