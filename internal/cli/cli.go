@@ -36,6 +36,8 @@ var commands []command
 func init() {
 	commands = []command{
 		{"add", "add npm packages to package.json and install them", runAdd},
+		{"remove", "remove packages from package.json and node_modules", runRemove},
+		{"update", "move packages to the newest versions their ranges allow (--latest: beyond them)", runUpdate},
 		{"install", "install the packages of package-lock.json (resolving it first if needed)", runInstall},
 		{"init", "create a React + TypeScript project and make gofront its Go tool", runInit},
 		{"dev", "serve the app with live reload while you edit", runDev},

@@ -82,7 +82,10 @@ func runInit(ctx context.Context, e *env, args []string) error {
 	if !*noInstall {
 		pj, err := pkgjson.Read(filepath.Join(abs, "package.json"))
 		if err == nil {
-			err = resolveAndInstall(ctx, e, abs, npm.NewRegistry(registryURL(e)), pj, installOptions{})
+			var reg *npm.Registry
+			if reg, err = registry(e, abs); err == nil {
+				err = resolveAndInstall(ctx, e, abs, reg, pj, installOptions{})
+			}
 		}
 		if err != nil {
 			return finishByHand(err, dir, "go tool gofront install")

@@ -3,6 +3,7 @@ package npm
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -386,14 +387,161 @@ func TestLockfileCheck(t *testing.T) {
 }
 
 func TestInSync(t *testing.T) {
-	lf := &Lockfile{Packages: map[string]*LockPackage{"": {Dependencies: map[string]string{"a": "^1"}}}}
-	if !lf.InSync(map[string]string{"a": "^1"}, map[string]string{}, nil) {
+	lf := &Lockfile{Packages: map[string]*LockPackage{
+		"":               {Dependencies: map[string]string{"a": "^1"}},
+		"node_modules/a": {Version: "1.2.0", Dependencies: map[string]string{"b": "^1"}},
+		"node_modules/b": {Version: "1.5.0"},
+	}}
+	deps := map[string]string{"a": "^1"}
+	if !lf.InSync(Project{Dependencies: deps, DevDependencies: map[string]string{}}) {
 		t.Error("same dependencies reported out of sync")
 	}
-	if lf.InSync(map[string]string{"a": "^2"}, nil, nil) {
+	if lf.InSync(Project{Dependencies: map[string]string{"a": "^2"}}) {
 		t.Error("changed range reported in sync")
 	}
-	if lf.InSync(map[string]string{"a": "^1"}, map[string]string{"b": "^1"}, nil) {
+	if lf.InSync(Project{Dependencies: deps, DevDependencies: map[string]string{"b": "^1"}}) {
 		t.Error("added devDependency reported in sync")
+	}
+	if lf.InSync(Project{Dependencies: deps, PeerDependencies: map[string]string{"c": "^1"}}) {
+		t.Error("added peerDependency reported in sync")
+	}
+
+	ov := func(raw string) *Overrides {
+		t.Helper()
+		o, err := ParseOverrides([]byte(raw), deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	if !lf.InSync(Project{Dependencies: deps, Overrides: ov(`{"b": "^1.5.0"}`)}) {
+		t.Error("an override the lock satisfies reported out of sync")
+	}
+	if lf.InSync(Project{Dependencies: deps, Overrides: ov(`{"b": "2.0.0"}`)}) {
+		t.Error("a new override reported in sync")
+	}
+	if lf.InSync(Project{Dependencies: deps, Overrides: ov(`{"a": {"b": "1.0.0"}}`)}) {
+		t.Error("a new nested override reported in sync")
+	}
+	// The lock of a removed override still holds the overridden version.
+	lf.Packages["node_modules/b"].Version = "2.0.0"
+	if lf.InSync(Project{Dependencies: deps}) {
+		t.Error("a lock built with a removed override reported in sync")
+	}
+}
+
+func TestResolveOverrides(t *testing.T) {
+	reg := fakeRegistry(t, map[string]string{"a": "1.0.0", "b": "1.0.0", "c": "2.0.0", "d": "1.0.0"}, map[string]Manifest{
+		"a@1.0.0": {Dependencies: map[string]string{"c": "^1.0.0", "d": "^1.0.0"}},
+		"b@1.0.0": {Dependencies: map[string]string{"c": "^1.0.0"}},
+		"c@1.0.0": {},
+		"c@1.5.0": {},
+		"c@2.0.0": {},
+		"d@1.0.0": {Dependencies: map[string]string{"c": "^1.0.0"}},
+	})
+	deps := map[string]string{"a": "^1.0.0", "b": "^1.0.0"}
+	o, err := ParseOverrides([]byte(`{"c": "1.0.0", "a": {"c": "2.0.0"}}`), deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lf, err := Resolve(context.Background(), reg, Project{Name: "app", Dependencies: deps, Overrides: o}, ResolveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Below a, c is 2.0.0, for a itself and, through the inherited rule,
+	// for d; a comes first, so that copy is hoisted. Elsewhere the
+	// top-level rule gives 1.0.0, which b gets below it.
+	want := map[string]string{
+		"node_modules/a": "1.0.0", "node_modules/b": "1.0.0", "node_modules/c": "2.0.0",
+		"node_modules/b/node_modules/c": "1.0.0", "node_modules/d": "1.0.0",
+	}
+	if got := versionsOf(lf); !maps.Equal(got, want) {
+		t.Errorf("versions = %v, want %v", got, want)
+	}
+	// The lock keeps the declared ranges.
+	if got := lf.Packages["node_modules/a"].Dependencies["c"]; got != "^1.0.0" {
+		t.Errorf("a's dependency on c = %q, want the declared ^1.0.0", got)
+	}
+	if !lf.InSync(Project{Name: "app", Dependencies: deps, Overrides: o}) {
+		t.Error("the resolved lock is out of sync with its own overrides")
+	}
+
+	if _, err := ParseOverrides([]byte(`{"c@1": "1.0.0"}`), deps); err == nil {
+		t.Error("version-specific override accepted")
+	}
+	if _, err := ParseOverrides([]byte(`{"c": "$c"}`), deps); err == nil {
+		t.Error("$c accepted without a project dependency on c")
+	}
+	bad, _ := ParseOverrides([]byte(`{"a": "2.0.0"}`), deps)
+	if _, err := Resolve(context.Background(), reg, Project{Dependencies: deps, Overrides: bad}, ResolveOptions{}); err == nil {
+		t.Error("an override that contradicts a direct dependency was accepted")
+	}
+}
+
+func TestResolveRootPeers(t *testing.T) {
+	reg := fakeRegistry(t, map[string]string{"react": "19.0.0", "extra": "1.0.0"}, map[string]Manifest{
+		"react@19.0.0": {}, "extra@1.0.0": {},
+	})
+	lf, err := Resolve(context.Background(), reg, Project{
+		Name:                 "lib",
+		PeerDependencies:     map[string]string{"react": "^19.0.0", "extra": "^1.0.0"},
+		PeerDependenciesMeta: map[string]PeerDepMeta{"extra": {Optional: true}},
+	}, ResolveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := lf.Packages["node_modules/react"]; p == nil || !p.Peer {
+		t.Errorf("react = %+v, want it installed with peer: true", p)
+	}
+	if _, ok := lf.Packages["node_modules/extra"]; ok {
+		t.Error("an optional peer was installed")
+	}
+	if lf.Packages[""].PeerDependencies["react"] != "^19.0.0" {
+		t.Error("the root entry does not list its peerDependencies")
+	}
+}
+
+func TestInSyncTagsAndSharedCopies(t *testing.T) {
+	// A dist-tag accepts whatever version the lock has, as in npm.
+	tagged := &Lockfile{Packages: map[string]*LockPackage{
+		"":                {Dependencies: map[string]string{"ts": "next", "x": "*"}},
+		"node_modules/ts": {Version: "7.1.0-dev.1"},
+		"node_modules/x":  {Version: "2.0.0-beta.1", Dependencies: map[string]string{"y": "latest"}},
+		"node_modules/y":  {Version: "1.0.0"},
+	}}
+	if !tagged.InSync(Project{Dependencies: map[string]string{"ts": "next", "x": "*"}}) {
+		t.Error("a lock with dist-tag specs reported out of sync")
+	}
+
+	// d is shared by a, whose override gives c 2.0.0, and by b, under no
+	// rule; d was resolved under a. The answer must not depend on which
+	// dependent the check meets first.
+	deps := map[string]string{"a": "^1", "b": "^1"}
+	o, err := ParseOverrides([]byte(`{"a": {"c": "2.0.0"}}`), deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := &Lockfile{Packages: map[string]*LockPackage{
+		"":               {Dependencies: deps},
+		"node_modules/a": {Version: "1.0.0", Dependencies: map[string]string{"d": "^1"}},
+		"node_modules/b": {Version: "1.0.0", Dependencies: map[string]string{"d": "^1"}},
+		"node_modules/d": {Version: "1.0.0", Dependencies: map[string]string{"c": "^1"}},
+		"node_modules/c": {Version: "2.0.0"},
+	}}
+	for range 20 {
+		if !shared.InSync(Project{Dependencies: deps, Overrides: o}) {
+			t.Fatal("a copy shared across override scopes reported out of sync")
+		}
+	}
+
+	// A dependency cycle through an overridden package ends.
+	o2, _ := ParseOverrides([]byte(`{"a": {"b": "1.0.0"}}`), deps)
+	cycle := &Lockfile{Packages: map[string]*LockPackage{
+		"":               {Dependencies: deps},
+		"node_modules/a": {Version: "1.0.0", Dependencies: map[string]string{"b": "^1"}},
+		"node_modules/b": {Version: "1.0.0", Dependencies: map[string]string{"a": "^1"}},
+	}}
+	if !cycle.InSync(Project{Dependencies: deps, Overrides: o2}) {
+		t.Error("a cyclic tree reported out of sync")
 	}
 }

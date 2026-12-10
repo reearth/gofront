@@ -54,7 +54,7 @@ type Packument struct {
 // value and fetches concurrently: Prefetch starts a request in the background
 // and Get waits for it.
 type Registry struct {
-	URL    string
+	Config *Config
 	Client *http.Client
 
 	mu      sync.Mutex
@@ -72,13 +72,19 @@ type entry struct {
 // connections at once, which registries answer with 429.
 const maxConcurrentRequests = 16
 
-// NewRegistry returns a client for url (DefaultRegistry when empty).
+// NewRegistry returns a client for url (DefaultRegistry when empty) without
+// credentials.
 func NewRegistry(url string) *Registry {
 	if url == "" {
 		url = DefaultRegistry
 	}
+	return NewRegistryConfig(&Config{Registry: strings.TrimSuffix(url, "/")})
+}
+
+// NewRegistryConfig returns a client for the registries of cfg.
+func NewRegistryConfig(cfg *Config) *Registry {
 	return &Registry{
-		URL:     strings.TrimSuffix(url, "/"),
+		Config:  cfg,
 		Client:  &http.Client{Timeout: 60 * time.Second},
 		entries: map[string]*entry{},
 		sem:     make(chan struct{}, maxConcurrentRequests),
@@ -124,7 +130,7 @@ func (r *Registry) start(ctx context.Context, name string) *entry {
 // fetch gets a packument, retrying network errors, 429 and 5xx responses.
 func (r *Registry) fetch(ctx context.Context, name string) (*Packument, error) {
 	var p Packument
-	if err := r.getJSON(ctx, escapeName(name), name, true, &p); err != nil {
+	if err := r.getJSON(ctx, r.Config.RegistryFor(name)+"/"+escapeName(name), name, true, &p); err != nil {
 		return nil, err
 	}
 	return &p, nil
@@ -138,7 +144,7 @@ func (r *Registry) Libc(ctx context.Context, name, version string) ([]string, er
 	var m struct {
 		Libc []string `json:"libc"`
 	}
-	if err := r.getJSON(ctx, escapeName(name)+"/"+version, name+"@"+version, false, &m); err != nil {
+	if err := r.getJSON(ctx, r.Config.RegistryFor(name)+"/"+escapeName(name)+"/"+version, name+"@"+version, false, &m); err != nil {
 		return nil, err
 	}
 	return m.Libc, nil
@@ -147,9 +153,9 @@ func (r *Registry) Libc(ctx context.Context, name, version string) ([]string, er
 // escapeName keeps a scope's "@" and escapes its "/": @types%2freact.
 func escapeName(name string) string { return strings.Replace(name, "/", "%2f", 1) }
 
-// getJSON fetches registry path into v, retrying network errors, 429 and
-// 5xx responses, with at most maxConcurrentRequests in flight.
-func (r *Registry) getJSON(ctx context.Context, path, what string, abbreviated bool, v any) error {
+// getJSON fetches url into v, retrying network errors, 429 and 5xx
+// responses, with at most maxConcurrentRequests in flight.
+func (r *Registry) getJSON(ctx context.Context, url, what string, abbreviated bool, v any) error {
 	select {
 	case r.sem <- struct{}{}:
 		defer func() { <-r.sem }()
@@ -167,7 +173,7 @@ func (r *Registry) getJSON(ctx context.Context, path, what string, abbreviated b
 			}
 		}
 		var retry bool
-		retry, err = r.getJSONOnce(ctx, path, what, abbreviated, v)
+		retry, err = r.getJSONOnce(ctx, url, what, abbreviated, v)
 		if err == nil || !retry {
 			return err
 		}
@@ -175,10 +181,13 @@ func (r *Registry) getJSON(ctx context.Context, path, what string, abbreviated b
 	return err
 }
 
-func (r *Registry) getJSONOnce(ctx context.Context, path, what string, abbreviated bool, v any) (retry bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.URL+"/"+path, nil)
+func (r *Registry) getJSONOnce(ctx context.Context, url, what string, abbreviated bool, v any) (retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return false, err
+	}
+	if auth := r.Config.Auth(url); auth != "" {
+		req.Header.Set("Authorization", auth)
 	}
 	if abbreviated {
 		req.Header.Set("Accept", "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8")
@@ -190,7 +199,9 @@ func (r *Registry) getJSONOnce(ctx context.Context, path, what string, abbreviat
 	defer res.Body.Close()
 	switch {
 	case res.StatusCode == http.StatusNotFound:
-		return false, fmt.Errorf("%s not found in %s", what, r.URL)
+		return false, fmt.Errorf("%s not found in %s", what, r.Config.RegistryFor(what))
+	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
+		return false, fmt.Errorf("fetch %s: %s; the registry needs a token: add %s:_authToken=... to .npmrc", what, res.Status, nerfDart(r.Config.RegistryFor(what)))
 	case res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500:
 		return true, fmt.Errorf("fetch %s: %s", what, res.Status)
 	case res.StatusCode != http.StatusOK:

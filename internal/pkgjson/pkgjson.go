@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 
 	"github.com/eukarya-inc/gofront/internal/fsutil"
@@ -18,6 +19,7 @@ const (
 	Dependencies         = "dependencies"
 	DevDependencies      = "devDependencies"
 	OptionalDependencies = "optionalDependencies"
+	PeerDependencies     = "peerDependencies"
 )
 
 // Groups lists the dependency groups gofront manages.
@@ -137,6 +139,35 @@ func marshalString(s string) []byte {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
+// SetSpec changes the spec of name in group only, where it is already listed.
+func (f *File) SetSpec(group, name, spec string) error {
+	deps, err := f.Deps(group)
+	if err != nil {
+		return err
+	}
+	deps[name] = spec
+	f.setGroup(group, deps)
+	return nil
+}
+
+// RemoveDep removes name from every group, peerDependencies included, as npm
+// uninstall does, and returns the groups it was in.
+func (f *File) RemoveDep(name string) ([]string, error) {
+	var from []string
+	for _, g := range append(slices.Clone(Groups), PeerDependencies) {
+		deps, err := f.Deps(g)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := deps[name]; ok {
+			delete(deps, name)
+			f.setGroup(g, deps)
+			from = append(from, g)
+		}
+	}
+	return from, nil
+}
+
 // GroupOf returns the group that lists name, or "" when none does.
 func (f *File) GroupOf(name string) (string, error) {
 	for _, g := range Groups {
@@ -151,21 +182,30 @@ func (f *File) GroupOf(name string) (string, error) {
 	return "", nil
 }
 
-// Write saves the file with its original indentation and a trailing newline.
-func (f *File) Write() error {
+// Bytes returns the file as Write would save it.
+func (f *File) Bytes() ([]byte, error) {
 	var raw, compact bytes.Buffer
 	f.root.writeTo(&raw)
 	// Raw values keep the whitespace they were read with; drop it so that
 	// Indent lays everything out the same way.
 	if err := json.Compact(&compact, raw.Bytes()); err != nil {
-		return err
+		return nil, err
 	}
 	var out bytes.Buffer
 	if err := json.Indent(&out, compact.Bytes(), "", f.indent); err != nil {
-		return err
+		return nil, err
 	}
 	out.WriteByte('\n')
-	return fsutil.WriteFile(f.path, out.Bytes())
+	return out.Bytes(), nil
+}
+
+// Write saves the file with its original indentation and a trailing newline.
+func (f *File) Write() error {
+	b, err := f.Bytes()
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteFile(f.path, b)
 }
 
 // object is a JSON object that remembers its key order. Values are kept raw;

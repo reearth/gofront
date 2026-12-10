@@ -18,6 +18,21 @@ type Project struct {
 	Dependencies         map[string]string
 	DevDependencies      map[string]string
 	OptionalDependencies map[string]string
+	// PeerDependencies are installed too, as npm 7+ does, except those that
+	// PeerDependenciesMeta marks optional.
+	PeerDependencies     map[string]string
+	PeerDependenciesMeta map[string]PeerDepMeta
+	Overrides            *Overrides
+}
+
+// specs returns every spec the project lists, the way "$name" overrides
+// see them.
+func (p Project) specs() map[string]string {
+	m := map[string]string{}
+	for _, g := range []map[string]string{p.PeerDependencies, p.DevDependencies, p.Dependencies, p.OptionalDependencies} {
+		maps.Copy(m, g)
+	}
+	return m
 }
 
 // ResolveOptions configures Resolve.
@@ -28,6 +43,9 @@ type ResolveOptions struct {
 	// Warnf receives non-fatal problems, such as an optional dependency that
 	// could not be resolved.
 	Warnf func(format string, args ...any)
+	// Fresh, when set, names the packages to pick from the registry again,
+	// ignoring Prev, as for an update.
+	Fresh func(name string) bool
 }
 
 type edgeKind int
@@ -47,7 +65,8 @@ type edge struct {
 	// underOptional is set below an optional edge, where npm drops a failing
 	// subtree with a warning instead of failing the install.
 	underOptional bool
-	to            string // install location it resolved to; "" when skipped
+	scope         overrideScope // overrides that apply to the dependent's dependencies
+	to            string        // install location it resolved to; "" when skipped
 }
 
 // target returns the package and range an edge asks for, looking through an
@@ -81,10 +100,12 @@ type resolver struct {
 // Every platform's optional packages are kept in the lock, as npm does;
 // install time decides which ones to unpack.
 //
-// Known gaps compared with npm: placed packages are never moved to dedupe
-// later, a conflicting peer is reported as a warning rather than an error,
-// overrides and the project's own peerDependencies are ignored, and the "peer"
-// flag is not computed.
+// Packages are placed in the order npm's resolver uses, so that the lock
+// comes out as npm's would. Known gaps compared with npm: a placed copy is
+// never replaced by a newer one that all its dependents accept (npm's
+// REPLACE), a conflicting peer is reported as a warning rather than an
+// error, a copy is shared across override scopes, and bundled dependencies
+// get no lock entries.
 func Resolve(ctx context.Context, reg *Registry, p Project, opts ResolveOptions) (*Lockfile, error) {
 	if opts.Warnf == nil {
 		opts.Warnf = func(string, ...any) {}
@@ -98,7 +119,19 @@ func Resolve(ctx context.Context, reg *Registry, p Project, opts ResolveOptions)
 	// override dependencies, which override devDependencies. (npm may give
 	// devDependencies precedence for a name in both; unverified, and npm warns
 	// about such a package.json anyway.)
+	if err := p.Overrides.checkRoot(p.specs()); err != nil {
+		return nil, err
+	}
+	var scope overrideScope
+	if p.Overrides != nil {
+		scope = overrideScope{p.Overrides}
+	}
 	root := map[string]*edge{}
+	for name, spec := range p.PeerDependencies {
+		if !p.PeerDependenciesMeta[name].Optional {
+			root[name] = &edge{name: name, spec: spec, kind: edgePeer}
+		}
+	}
 	for name, spec := range p.DevDependencies {
 		root[name] = &edge{name: name, spec: spec, kind: edgeDev}
 	}
@@ -108,23 +141,33 @@ func Resolve(ctx context.Context, reg *Registry, p Project, opts ResolveOptions)
 	for name, spec := range p.OptionalDependencies {
 		root[name] = &edge{name: name, spec: spec, kind: edgeOptional}
 	}
-	var queue []*edge
 	for _, name := range slices.Sorted(maps.Keys(root)) {
 		e := root[name]
-		queue = append(queue, e)
+		e.scope = scope
 		r.out[""] = append(r.out[""], e)
 		r.prefetch(e)
 	}
 
-	// Breadth-first, so that shallower dependents claim the hoisted slots.
+	// The order decides which copy gets a hoisted slot, so it follows npm's
+	// (Arborist's buildIdealTree): placed packages wait in a queue ordered by
+	// their depth in node_modules, then by location in locale order, and each
+	// one's dependencies are placed in name order.
+	queue := []string{""}
 	for len(queue) > 0 {
-		e := queue[0]
+		slices.SortFunc(queue, compareLocations)
+		loc := queue[0]
 		queue = queue[1:]
-		children, err := r.place(e)
-		if err != nil {
-			return nil, err
+		edges := slices.Clone(r.out[loc])
+		slices.SortStableFunc(edges, func(a, b *edge) int { return localeCompare(a.name, b.name) })
+		for _, e := range edges {
+			placed, err := r.place(e)
+			if err != nil {
+				return nil, err
+			}
+			if placed != "" {
+				queue = append(queue, placed)
+			}
 		}
-		queue = append(queue, children...)
 	}
 
 	r.fillLibc()
@@ -136,26 +179,32 @@ func Resolve(ctx context.Context, reg *Registry, p Project, opts ResolveOptions)
 			Dependencies:         nilIfEmpty(p.Dependencies),
 			DevDependencies:      nilIfEmpty(p.DevDependencies),
 			OptionalDependencies: nilIfEmpty(p.OptionalDependencies),
+			PeerDependencies:     nilIfEmpty(p.PeerDependencies),
+			PeerDependenciesMeta: p.PeerDependenciesMeta,
 		}},
+	}
+	if len(lf.Packages[""].PeerDependenciesMeta) == 0 {
+		lf.Packages[""].PeerDependenciesMeta = nil
 	}
 	r.setFlags(lf)
 	return lf, nil
 }
 
-// place resolves one edge and returns the edges of the package it added, if any.
-func (r *resolver) place(e *edge) ([]*edge, error) {
-	children, err := r.placeEdge(e)
+// place resolves one edge and returns the location of the package it added,
+// or "" when an existing copy serves it.
+func (r *resolver) place(e *edge) (string, error) {
+	loc, err := r.placeEdge(e)
 	if err != nil && e.optional() {
 		r.opts.Warnf("skipping optional dependency %s@%s: %v", e.name, e.spec, err)
-		return nil, nil
+		return "", nil
 	}
-	return children, err
+	return loc, err
 }
 
-func (r *resolver) placeEdge(e *edge) ([]*edge, error) {
+func (r *resolver) placeEdge(e *edge) (string, error) {
 	realName, realSpec := e.target()
 	if err := checkSupported(realName, realSpec); err != nil {
-		return nil, err
+		return "", err
 	}
 	// A peer is installed beside its dependent, so the search starts one level up.
 	start := e.from
@@ -165,15 +214,15 @@ func (r *resolver) placeEdge(e *edge) ([]*edge, error) {
 	existing, loc := r.findSlot(e, start, realName, realSpec)
 	if existing != "" {
 		e.to = existing
-		return nil, nil
+		return "", nil
 	}
 
 	pkg, fresh, err := r.choose(realName, realSpec)
 	if err != nil {
 		if e.from != "" {
-			return nil, fmt.Errorf("%s (required by %s): %w", e.name, packageName(e.from), err)
+			return "", fmt.Errorf("%s (required by %s): %w", e.name, packageName(e.from), err)
 		}
-		return nil, err
+		return "", err
 	}
 	r.fresh[loc] = fresh
 	// The lock names the real package only for an alias.
@@ -184,14 +233,18 @@ func (r *resolver) placeEdge(e *edge) ([]*edge, error) {
 	r.nodes[loc] = pkg
 	e.to = loc
 
-	var children []*edge
+	// The lock keeps the specs the package declares; edges carry what the
+	// overrides make of them. (A copy is reused by any edge it satisfies,
+	// even one from another override scope, where npm would keep them apart;
+	// that matters only when one package sits under two different rules.)
+	scope := e.scope.below(realName)
 	add := func(deps map[string]string, kind edgeKind, skip func(string) bool) {
 		for _, name := range slices.Sorted(maps.Keys(deps)) {
 			if skip != nil && skip(name) {
 				continue
 			}
-			c := &edge{from: loc, name: name, spec: deps[name], kind: kind, underOptional: e.optional()}
-			children = append(children, c)
+			c := &edge{from: loc, name: name, spec: scope.spec(name, deps[name]), kind: kind,
+				underOptional: e.optional(), scope: scope}
 			r.out[loc] = append(r.out[loc], c)
 			r.prefetch(c)
 		}
@@ -202,7 +255,7 @@ func (r *resolver) placeEdge(e *edge) ([]*edge, error) {
 	add(pkg.OptionalDependencies, edgeOptional, nil)
 	// npm 7+ installs required peers; optional peers are left to the user.
 	add(pkg.PeerDependencies, edgePeer, func(n string) bool { return pkg.PeerDependenciesMeta[n].Optional })
-	return children, nil
+	return loc, nil
 }
 
 // findSlot walks up from start the way Node resolves modules. It returns the
@@ -350,6 +403,9 @@ func (r *resolver) indexPrev() {
 }
 
 func (r *resolver) fromPrev(name, spec string) *LockPackage {
+	if r.opts.Fresh != nil && r.opts.Fresh(name) {
+		return nil
+	}
 	var best *LockPackage
 	var bestV *semver.Version
 	for _, p := range r.prev[name] {
@@ -373,11 +429,12 @@ func (r *resolver) fromPrev(name, spec string) *LockPackage {
 }
 
 // setFlags fills in the lock entries with npm's dev / optional / devOptional
-// flags. A package is "dev" when every path from the project to it starts at
-// a devDependency, "optional" when every path passes an optional edge, and
-// "devOptional" when every path is one or the other but neither flag holds.
+// / peer flags. A package is "dev" when every path from the project to it
+// starts at a devDependency, "optional" when every path passes an optional
+// edge, "devOptional" when every path is one or the other but neither flag
+// holds, and "peer" when every path passes a peer edge.
 func (r *resolver) setFlags(lf *Lockfile) {
-	type state struct{ dev, opt bool }
+	type state struct{ dev, opt, peer bool }
 	reached := map[string]map[state]bool{}
 	var walk func(loc string, s state)
 	walk = func(loc string, s state) {
@@ -390,13 +447,13 @@ func (r *resolver) setFlags(lf *Lockfile) {
 		reached[loc][s] = true
 		for _, e := range r.out[loc] {
 			if e.to != "" {
-				walk(e.to, state{s.dev, s.opt || e.kind == edgeOptional})
+				walk(e.to, state{s.dev, s.opt || e.kind == edgeOptional, s.peer || e.kind == edgePeer})
 			}
 		}
 	}
 	for _, e := range r.out[""] {
 		if e.to != "" {
-			walk(e.to, state{dev: e.kind == edgeDev, opt: e.kind == edgeOptional})
+			walk(e.to, state{dev: e.kind == edgeDev, opt: e.kind == edgeOptional, peer: e.kind == edgePeer})
 		}
 	}
 
@@ -413,6 +470,7 @@ func (r *resolver) setFlags(lf *Lockfile) {
 		p.Dev = !some(func(s state) bool { return !s.dev })
 		p.Optional = !some(func(s state) bool { return !s.opt })
 		p.DevOptional = !p.Dev && !p.Optional && !some(func(s state) bool { return !s.dev && !s.opt })
+		p.Peer = !some(func(s state) bool { return !s.peer })
 		lf.Packages[loc] = p
 	}
 }

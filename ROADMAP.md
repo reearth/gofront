@@ -263,6 +263,34 @@ IDEA で「最大の未解決課題」とされている部分。対象はブラ
 **完了条件**: 代表的な React エコシステムのパッケージ群（ルーター、状態管理、UI ライブラリ）で、
 npm と同等のロックファイルが生成される。
 
+**状態**: 完了（2026-12-10）。
+
+- 比較テスト（`go test -tags npmcompat ./internal/npm`）を作った。ルーター、状態管理、MUI、Radix + Tailwind 系、
+  Ant Design / Chakra / styled-components、フォームとチャート、three.js と地図、開発ツール、ライブラリ型の
+  peerDependencies、overrides の 10 組（ロック 752 エントリ）を npm 11 の `--package-lock-only` と比べ、
+  すべて一致した。npm が必要なので CI では動かさない。
+- 一致させるために直したこと: npm の `peer` フラグ（peer 依存を通ってしか届かないパッケージ）と、
+  配置の順序（Arborist と同じく、node_modules での深さ → ロケール順の場所 → 依存名の順で処理する）。
+- プロジェクト自身の `peerDependencies` をインストールする（npm 7+ と同じ。optional なものは除く）。
+- `overrides`: 全体への置き換え、パッケージ配下への置き換え（`"."` を含む）、`"$name"` を扱う。直接依存と矛盾する
+  override は npm と同じくエラーにする。バージョン付きのキー（`"foo@1"`）は未対応で、エラーにする。
+  ロックには宣言どおりの範囲を書き、override の追加・変更・削除は「ロックの各依存が、override 後の範囲を満たすか」の
+  確認で検出して再解決する。
+- `remove`、`update`（範囲内の更新。`--latest` で範囲外の最新にして `^<version>` を保存）を追加し、
+  変わった直接依存のバージョンを表示する。
+- `install` のあと、ロックにないパッケージと、行き先のない `.bin` のリンクを `node_modules/` から消す。
+- インストールスクリプトを持つパッケージは、実行しなかったことを名前つきで表示する。
+- `.npmrc`（プロジェクトと `~/.npmrc`）の `registry`、スコープ別の registry、ホストごとのトークンを読む。
+  npmgo はすべてのリクエストに同じトークンを付けるため、認証が要る tarball は gofront がそのホストのトークンで
+  npmgo のキャッシュに入れ、整合性を確かめてから npmgo に渡す。ミラーを設定したときは、
+  registry.npmjs.org の tarball URL をミラーに置き換えてダウンロードする（npm の replace-registry-host と同じ）。
+- `exports` の `browser` / `import` 条件と、`exports` のないパッケージの `browser` フィールドで
+  ブラウザ向けのファイルが選ばれることをテストで確かめた（esbuild の解決）。
+- npm と配置が変わりうる既知の差: npm の REPLACE（古いコピーの場所に、全利用者が受け入れる新しいコピーを
+  入れ替える処理）は未実装で、gofront は新しいほうを入れ子にする。また、パッケージ配下の override を、
+  npm は peer を通じて共有されるパッケージ（`@mui/material` 配下の `@emotion/react` など）にも適用するが、
+  gofront は配下だけに適用する。どちらも依存関係を満たす正しいツリーにはなる。
+
 ### Phase 5: Go バックエンドとの統合
 
 - `build --target web`: フロントエンドを `embed.FS` で Go バイナリに埋め込む

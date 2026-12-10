@@ -6,8 +6,8 @@ gofront is one command for the frontend toolchain. It resolves npm dependencies
 and writes an npm-compatible `package-lock.json`, installs packages, and bundles
 the app with esbuild, all from Go. Node.js is not needed.
 
-> Status: early development (Phase 3 of the [roadmap](ROADMAP.md) is done).
-> `init`, `dev`, `add`, `install`, `build`, `check`, `lint` and `fmt` work.
+> Status: early development (Phase 4 of the [roadmap](ROADMAP.md) is done).
+> `init`, `dev`, `add`, `remove`, `update`, `install`, `build`, `check`, `lint` and `fmt` work.
 
 ## Start a project
 
@@ -44,6 +44,8 @@ as they are, and the output goes to `dist/`.
 | `gofront init [--template react] [--module path] [--no-install] [dir]` | Write a new project into `dir` (default: the current directory), add gofront to its `go.mod` and install packages. An existing `README.md` or `.gitignore` is kept; any other file in the way stops it |
 | `gofront dev [--port 5173] [--strict-port] [--host localhost] [--base /]` | Serve the app from memory, rebuilding on change and reloading open pages. Build errors show over the page; unknown paths without an extension get the app, for client-side routing |
 | `gofront add [-D \| -O] [-E] <pkg>[@<range or tag>]...` | Add packages to `package.json`, update the lock, install |
+| `gofront remove <pkg>...` | Remove packages from `package.json` (`peerDependencies` included), the lock and `node_modules/` |
+| `gofront update [--latest] [pkg...]` | Move the named packages (all without names) to the newest versions their ranges allow. `--latest` goes beyond the range and saves `^<latest>` in `package.json` (`peerDependencies` keep their ranges) |
 | `gofront install [--frozen]` | Install from `package-lock.json`, resolving it first if `package.json` changed. `--frozen` fails instead (for CI) |
 | `gofront build [--base /repo/] [--spa-fallback] [--outdir dist]` | Bundle into `dist/` with hashed file names |
 | `gofront check [tsc args]` | Type-check with TypeScript 7 (`typescript@7` or later in devDependencies) |
@@ -74,11 +76,28 @@ is command-line flags.
 ### npm compatibility
 
 - The lock is `package-lock.json` with lockfileVersion 3, so `npm ci` keeps working for people who use npm.
-- Lifecycle scripts (`postinstall` and so on) never run, since they need Node.js.
+  It places packages the way npm 11 does: for sets of popular React packages (routers, state
+  management, MUI, Radix, Ant Design, Chakra, charts, three.js and more; 752 lock entries in all)
+  the lock is identical to npm's. `go test -tags npmcompat ./internal/npm` compares them (it needs npm).
+- Lifecycle scripts (`postinstall` and so on) never run, since they need Node.js; `install` names
+  the packages that have them. Packages that only work after their script are not supported.
 - Optional packages for other platforms (by `os`, `cpu` and, on Linux, `libc`) are not installed. This is how the native builds of tools such as TypeScript 7 and Biome arrive.
-- Aliases (`npm:real@range`) work.
-- Not supported yet: `file:` / git / URL dependencies, `overrides`, workspaces, `.npmrc` and registry auth.
-- Packages removed from `package.json` stay in `node_modules/` until you delete it; a clean checkout (as in CI) is not affected.
+- Aliases (`npm:real@range`), the project's own `peerDependencies` (installed, as npm 7+ does) and
+  `overrides` work. Version-specific override keys (`"foo@1": ...`) are refused.
+- `.npmrc` (the project's and `~/.npmrc`) sets the registry, per-scope registries and tokens
+  (`//host/:_authToken=${TOKEN}`); `NPM_CONFIG_REGISTRY` overrides the registry. Each token goes
+  only to its own host. With a mirror, tarballs locked on registry.npmjs.org are fetched from it.
+- `install` removes from `node_modules/` what the lock no longer has. It leaves alone dot folders,
+  symlinked scope folders and the dependencies a package bundles.
+- Not supported yet: `file:` / git / URL dependencies, workspaces.
+
+Known differences from npm, which leave a valid tree but possibly another layout:
+
+- npm also moves a newer copy into a slot an older one holds when everything using the older one
+  accepts it (its REPLACE step); gofront nests the newer copy instead.
+- A nested override (`"a": {"b": "1.0.0"}`) applies below `a` only. npm also applies it to a
+  package `a` shares with the rest of the tree through peers, such as `@emotion/react` under
+  `@mui/material`.
 
 ### Build limitations
 

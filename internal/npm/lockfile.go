@@ -101,16 +101,144 @@ func (lf *Lockfile) Write(path string) error {
 	return fsutil.WriteFile(path, b)
 }
 
-// InSync reports whether the lock was generated from the given dependency
-// groups of package.json, by comparing them with the lock's root entry.
-func (lf *Lockfile) InSync(deps, devDeps, optDeps map[string]string) bool {
+// InSync reports whether the lock was generated from p: its root entry lists
+// the same dependencies, and every dependency resolves to a version that
+// satisfies its spec once p's overrides apply, which an added, changed or
+// removed override would break.
+func (lf *Lockfile) InSync(p Project) bool {
 	root := lf.Packages[""]
 	if root == nil {
 		return false
 	}
 	// len 0 on both sides counts as equal, so nil and {} match.
-	return maps.Equal(root.Dependencies, deps) && maps.Equal(root.DevDependencies, devDeps) &&
-		maps.Equal(root.OptionalDependencies, optDeps)
+	if !maps.Equal(root.Dependencies, p.Dependencies) || !maps.Equal(root.DevDependencies, p.DevDependencies) ||
+		!maps.Equal(root.OptionalDependencies, p.OptionalDependencies) || !maps.Equal(root.PeerDependencies, p.PeerDependencies) {
+		return false
+	}
+	var scope overrideScope
+	if p.Overrides != nil {
+		scope = overrideScope{p.Overrides}
+	}
+	return lf.satisfied(scope)
+}
+
+// lockDep is one dependency of a lock entry.
+type lockDep struct {
+	spec           string
+	optional, peer bool
+}
+
+// deps lists what the entry at loc depends on. For the project, a name in
+// several groups counts once, with the precedence Resolve gives it.
+func (lf *Lockfile) deps(loc string) map[string]lockDep {
+	p := lf.Packages[loc]
+	m := map[string]lockDep{}
+	for name, spec := range p.PeerDependencies {
+		if !p.PeerDependenciesMeta[name].Optional {
+			m[name] = lockDep{spec: spec, peer: true}
+		}
+	}
+	if loc == "" {
+		for name, spec := range p.DevDependencies {
+			m[name] = lockDep{spec: spec}
+		}
+	}
+	for name, spec := range p.Dependencies {
+		m[name] = lockDep{spec: spec}
+	}
+	for name, spec := range p.OptionalDependencies {
+		m[name] = lockDep{spec: spec, optional: true}
+	}
+	return m
+}
+
+// satisfied checks every dependency of the tree. A copy can be shared by
+// dependents under different override rules (gofront reuses it; so does npm
+// through peers), so it first gathers every scope that reaches each copy,
+// and a dependency passes when its version satisfies the spec under one of
+// them. Peers are followed but not checked: a lock written with npm's
+// legacy-peer-deps lacks them, and a conflicting peer is kept on purpose.
+func (lf *Lockfile) satisfied(rootScope overrideScope) bool {
+	type visit struct {
+		loc   string
+		scope overrideScope
+	}
+	scopes := map[string][]overrideScope{}
+	seen := map[string]bool{}
+	queue := []visit{{"", rootScope}}
+	for len(queue) > 0 {
+		v := queue[0]
+		queue = queue[1:]
+		key := v.loc + "\x00" + scopeKey(v.scope)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		scopes[v.loc] = append(scopes[v.loc], v.scope)
+		for name, d := range lf.deps(v.loc) {
+			if target := lf.lookup(v.loc, name); target != "" {
+				realName := name
+				if n, _, ok := parseAlias(v.scope.spec(name, d.spec)); ok {
+					realName = n
+				}
+				queue = append(queue, visit{target, v.scope.below(realName)})
+			}
+		}
+	}
+
+	for loc, reaching := range scopes {
+		for name, d := range lf.deps(loc) {
+			if d.peer {
+				continue
+			}
+			target := lf.lookup(loc, name)
+			if target == "" {
+				if d.optional {
+					continue
+				}
+				return false
+			}
+			tp := lf.Packages[target]
+			ok := false
+			for _, sc := range reaching {
+				spec := d.spec
+				if loc != "" {
+					spec = sc.spec(name, spec)
+				}
+				realName, realSpec := name, spec
+				if n, s, isAlias := parseAlias(spec); isAlias {
+					realName, realSpec = n, s
+				}
+				if nodeName(target, tp) == realName && versionValid(tp.Version, realSpec) {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// scopeKey identifies a scope by the rule sets in it.
+func scopeKey(s overrideScope) string {
+	var b strings.Builder
+	for _, o := range s {
+		fmt.Fprintf(&b, "%p,", o)
+	}
+	return b.String()
+}
+
+// versionValid is npm's test of whether an installed version serves a spec:
+// a dist-tag ("latest", "next") accepts any version, as does "*" (prereleases
+// included); a range needs a satisfying version.
+func versionValid(version, spec string) bool {
+	if spec == "" || spec == "*" || !isRange(spec) {
+		return true
+	}
+	return satisfies(version, spec)
 }
 
 // Check rejects locks that gofront cannot install and locks that are
@@ -253,4 +381,23 @@ func listMatches(list []string, value string) bool {
 func (lf *Lockfile) locations() []string {
 	keys := slices.Sorted(maps.Keys(lf.Packages))
 	return slices.DeleteFunc(keys, func(k string) bool { return k == "" })
+}
+
+// RootVersion returns the version of name that the project itself sees
+// (node_modules/<name>), or "".
+func (lf *Lockfile) RootVersion(name string) string {
+	if p := lf.Packages["node_modules/"+name]; p != nil {
+		return p.Version
+	}
+	return ""
+}
+
+// Has reports whether any entry of the lock is the package name.
+func (lf *Lockfile) Has(name string) bool {
+	for loc, p := range lf.Packages {
+		if loc != "" && nodeName(loc, p) == name {
+			return true
+		}
+	}
+	return false
 }

@@ -146,3 +146,56 @@ func TestCheckOutDir(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// TestBuildPackageResolution checks that packages resolve for the browser:
+// the "browser" and "import" conditions of "exports", and the "browser"
+// field of packages without "exports".
+func TestBuildPackageResolution(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"index.html":  `<html><head></head><body><script type="module" src="/src/main.ts"></script></body></html>`,
+		"src/main.ts": "import { where } from 'cond';\nimport { old } from 'legacy';\nimport { sub } from 'cond/sub';\nconsole.log(where, old, sub);\n",
+		"node_modules/cond/package.json": `{"name":"cond","exports":{
+			".":{"node":"./node.js","browser":{"import":"./browser.mjs","require":"./browser.cjs"},"default":"./default.js"},
+			"./sub":{"import":"./sub.mjs","require":"./sub.cjs"}}}`,
+		"node_modules/cond/node.js":        "export const where = 'NODE';",
+		"node_modules/cond/browser.mjs":    "export const where = 'BROWSER_ESM';",
+		"node_modules/cond/browser.cjs":    "exports.where = 'BROWSER_CJS';",
+		"node_modules/cond/default.js":     "export const where = 'DEFAULT';",
+		"node_modules/cond/sub.mjs":        "export const sub = 'SUB_ESM';",
+		"node_modules/cond/sub.cjs":        "exports.sub = 'SUB_CJS';",
+		"node_modules/legacy/package.json": `{"name":"legacy","main":"./server.js","browser":{"./server.js":"./client.js","fs":false}}`,
+		"node_modules/legacy/server.js":    "const fs = require('fs'); exports.old = 'SERVER';",
+		"node_modules/legacy/client.js":    "const fs = require('fs'); exports.old = 'CLIENT';",
+	}
+	for name, body := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := Build(Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var js string
+	for _, f := range res.Files {
+		if strings.HasSuffix(f.Path, ".js") {
+			b, _ := os.ReadFile(filepath.Join(res.OutDir, f.Path))
+			js = string(b)
+		}
+	}
+	for _, want := range []string{"BROWSER_ESM", "SUB_ESM", "CLIENT"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("bundle lacks %s", want)
+		}
+	}
+	for _, unwanted := range []string{"NODE", "BROWSER_CJS", "DEFAULT", "SUB_CJS", "SERVER"} {
+		if strings.Contains(js, unwanted) {
+			t.Errorf("bundle has %s", unwanted)
+		}
+	}
+}

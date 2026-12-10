@@ -121,3 +121,26 @@ func satisfies(version, spec string) bool {
 	}
 	return matches(c, spec, v)
 }
+
+// CheckRegistrySpec reports whether name@spec, looking through an alias, is
+// a registry package that gofront can resolve.
+func CheckRegistrySpec(name, spec string) error {
+	if n, s, ok := parseAlias(spec); ok {
+		name, spec = n, s
+	}
+	return checkSupported(name, spec)
+}
+
+// VersionLess reports whether version a sorts before b; versions that do
+// not parse sort first.
+func VersionLess(a, b string) bool {
+	va, errA := semver.NewVersion(a)
+	vb, errB := semver.NewVersion(b)
+	switch {
+	case errA != nil:
+		return errB == nil
+	case errB != nil:
+		return false
+	}
+	return va.LessThan(vb)
+}
