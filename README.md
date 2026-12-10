@@ -6,7 +6,8 @@ gofront is one command for the frontend toolchain. It resolves npm dependencies
 and writes an npm-compatible `package-lock.json`, installs packages, and bundles
 the app with esbuild, all from Go. Node.js is not needed.
 
-> Status: early development (Phase 7 of the [roadmap](ROADMAP.md) is done).
+> Status: early development (Phases 0–7 of the [roadmap](ROADMAP.md) are done; Phase 8,
+> Cloudflare Workers, is implemented and awaits a deployment to a real account).
 > `init`, `dev`, `add`, `remove`, `update`, `install`, `build`, `check`, `lint`, `fmt` and `test` work.
 
 ## Start a project
