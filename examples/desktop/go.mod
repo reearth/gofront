@@ -148,6 +148,7 @@ require (
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	howett.net/plist v1.0.2-0.20250314012144-ee69052608d9 // indirect
+	lukechampine.com/blake3 v1.5.3 // indirect
 	mvdan.cc/sh/v3 v3.12.0 // indirect
 )
 

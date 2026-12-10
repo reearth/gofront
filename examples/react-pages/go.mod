@@ -14,8 +14,10 @@ require (
 	github.com/chromedp/cdproto v0.161.4 // indirect
 	github.com/evanw/esbuild v0.28.2 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260213210345-44df1a37e875 // indirect
+	github.com/klauspost/cpuid/v2 v2.0.9 // indirect
 	github.com/sopranoworks/npmgo v0.5.0 // indirect
 	golang.org/x/sys v0.0.0-20220715151400-c0bba94af5f8 // indirect
+	lukechampine.com/blake3 v1.5.3 // indirect
 )
 
 // The example builds with the gofront in this repository. A project of your
