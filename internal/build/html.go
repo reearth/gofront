@@ -68,8 +68,11 @@ func rewriteHTML(html, base string, entries []*entry) string {
 
 	var css strings.Builder
 	for i, e := range entries {
-		html = strings.Replace(html, placeholder(i),
-			fmt.Sprintf(`<script type="module" crossorigin src="%s%s"></script>`, base, e.js), 1)
+		tag := "" // no output: dev after a failed first build
+		if e.js != "" {
+			tag = fmt.Sprintf(`<script type="module" crossorigin src="%s%s"></script>`, base, e.js)
+		}
+		html = strings.Replace(html, placeholder(i), tag, 1)
 		if e.css != "" {
 			fmt.Fprintf(&css, `<link rel="stylesheet" crossorigin href="%s%s">`, base, e.css)
 		}

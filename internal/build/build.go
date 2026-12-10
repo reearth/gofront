@@ -70,10 +70,10 @@ func Build(opts Options) (*Result, error) {
 	if err := checkOutDir(dir, outDir); err != nil {
 		return nil, err
 	}
-	if strings.Contains(opts.Base, "://") || strings.HasPrefix(opts.Base, ".") {
-		return nil, fmt.Errorf("--base %q: give a URL path such as /repo/; full URLs and relative bases are not supported", opts.Base)
+	base, err := checkBase(opts.Base)
+	if err != nil {
+		return nil, err
 	}
-	base := NormalizeBase(opts.Base)
 
 	htmlBytes, err := os.ReadFile(filepath.Join(dir, "index.html"))
 	if err != nil {
@@ -94,7 +94,7 @@ func Build(opts Options) (*Result, error) {
 		return nil, err
 	}
 
-	define, err := defines(base, opts.Env)
+	define, err := defines(base, opts.Env, false)
 	if err != nil {
 		return nil, err
 	}
@@ -102,38 +102,12 @@ func Build(opts Options) (*Result, error) {
 	if opts.Sourcemap {
 		sourcemap = api.SourceMapLinked
 	}
-	entryPoints := make([]string, len(entries))
-	for i, e := range entries {
-		entryPoints[i] = e.path
-	}
-	res := api.Build(api.BuildOptions{
-		AbsWorkingDir: dir,
-		EntryPoints:   entryPoints,
-		Bundle:        true,
-		// No code splitting yet: with it, CSS imported from a lazily loaded
-		// chunk becomes a file that nothing loads (Vite injects it at
-		// runtime). Dynamic import() still works; it stays in the one bundle.
-		Splitting:         false,
-		Format:            api.FormatESModule,
-		Platform:          api.PlatformBrowser,
-		Target:            api.ES2020,
-		JSX:               api.JSXAutomatic,
-		Outdir:            filepath.Join(outDir, "assets"),
-		EntryNames:        "[name]-[hash]",
-		ChunkNames:        "chunk-[hash]",
-		AssetNames:        "[name]-[hash]",
-		PublicPath:        base + "assets/",
-		MinifyWhitespace:  opts.Minify,
-		MinifyIdentifiers: opts.Minify,
-		MinifySyntax:      opts.Minify,
-		Sourcemap:         sourcemap,
-		Define:            define,
-		Loader:            assetLoaders,
-		Plugins:           []api.Plugin{publicURLs(base)},
-		Metafile:          true,
-		Write:             true,
-		LogLevel:          api.LogLevelWarning,
-	})
+	bo := esbuildOptions(dir, outDir, base, entries, define)
+	bo.EntryNames = "[name]-[hash]"
+	bo.MinifyWhitespace, bo.MinifyIdentifiers, bo.MinifySyntax = opts.Minify, opts.Minify, opts.Minify
+	bo.Sourcemap = sourcemap
+	bo.Write = true
+	res := api.Build(bo)
 	if len(res.Errors) > 0 {
 		return nil, fmt.Errorf("build failed with %d error(s)", len(res.Errors))
 	}
@@ -151,6 +125,46 @@ func Build(opts Options) (*Result, error) {
 		}
 	}
 	return summarize(outDir)
+}
+
+// esbuildOptions are the options build and dev share. Output goes under
+// outDir/assets and is served from base + "assets/".
+func esbuildOptions(dir, outDir, base string, entries []*entry, define map[string]string) api.BuildOptions {
+	entryPoints := make([]string, len(entries))
+	for i, e := range entries {
+		entryPoints[i] = e.path
+	}
+	return api.BuildOptions{
+		AbsWorkingDir: dir,
+		EntryPoints:   entryPoints,
+		Bundle:        true,
+		// No code splitting yet: with it, CSS imported from a lazily loaded
+		// chunk becomes a file that nothing loads (Vite injects it at
+		// runtime). Dynamic import() still works; it stays in the one bundle.
+		Splitting:  false,
+		Format:     api.FormatESModule,
+		Platform:   api.PlatformBrowser,
+		Target:     api.ES2020,
+		JSX:        api.JSXAutomatic,
+		Outdir:     filepath.Join(outDir, "assets"),
+		EntryNames: "[name]",
+		ChunkNames: "chunk-[hash]",
+		AssetNames: "[name]-[hash]",
+		PublicPath: base + "assets/",
+		Define:     define,
+		Loader:     assetLoaders,
+		Plugins:    []api.Plugin{publicURLs(base)},
+		Metafile:   true,
+		LogLevel:   api.LogLevelWarning,
+	}
+}
+
+// checkBase normalizes base, refusing what is not a URL path.
+func checkBase(base string) (string, error) {
+	if strings.Contains(base, "://") || strings.HasPrefix(base, ".") {
+		return "", fmt.Errorf("--base %q: give a URL path such as /repo/; full URLs and relative bases are not supported", base)
+	}
+	return NormalizeBase(base), nil
 }
 
 // NormalizeBase makes base start and end with "/". An empty base is "/".
@@ -194,12 +208,16 @@ func publicURLs(base string) api.Plugin {
 
 // defines exposes the build mode and GOFRONT_PUBLIC_* variables as
 // import.meta.env, plus process.env.NODE_ENV, which React and other libraries
-// read to drop development-only code.
-func defines(base string, environ []string) (map[string]string, error) {
+// read to drop development-only code (or, in dev, to keep their warnings).
+func defines(base string, environ []string, dev bool) (map[string]string, error) {
+	mode := "production"
+	if dev {
+		mode = "development"
+	}
 	env := map[string]any{
-		"MODE":     "production",
-		"PROD":     true,
-		"DEV":      false,
+		"MODE":     mode,
+		"PROD":     !dev,
+		"DEV":      dev,
 		"BASE_URL": base,
 	}
 	for _, kv := range environ {
@@ -210,7 +228,7 @@ func defines(base string, environ []string) (map[string]string, error) {
 			env[k] = v
 		}
 	}
-	d := map[string]string{"process.env.NODE_ENV": `"production"`}
+	d := map[string]string{"process.env.NODE_ENV": `"` + mode + `"`}
 	whole, err := json.Marshal(env)
 	if err != nil {
 		return nil, err

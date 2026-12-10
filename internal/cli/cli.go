@@ -37,6 +37,8 @@ func init() {
 	commands = []command{
 		{"add", "add npm packages to package.json and install them", runAdd},
 		{"install", "install the packages of package-lock.json (resolving it first if needed)", runInstall},
+		{"init", "create a React + TypeScript project and make gofront its Go tool", runInit},
+		{"dev", "serve the app with live reload while you edit", runDev},
 		{"build", "bundle the app into dist/ for deployment", runBuild},
 		{"check", "type-check with TypeScript 7 (native tsc from node_modules)", runCheck},
 		{"lint", "check lint rules and formatting with Biome", runLint},

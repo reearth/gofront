@@ -96,7 +96,7 @@ IDEA に書かれている前提から変わっている点がある。
 - 公開パス: `--base`（GitHub Pages のプロジェクトページでは `/<repo>/`）
 - 環境変数: `GOFRONT_PUBLIC_*` を `import.meta.env` に `define` で注入する
 
-設定項目が増えてきたら `gofront.json` を導入する（Phase 3 で判断）。
+Phase 3 で、設定ファイルはまだ置かないと判断した（Phase 3 の状態を参照）。
 
 ## example: `examples/react-pages`
 
@@ -233,6 +233,22 @@ Pages ワークフローは Node.js を `PATH` から外した状態で `install
 - 設定ファイル（`gofront.json`）を導入するかの判断
 
 **完了条件**: `go tool gofront init` から `dev` で画面が出るまで、README の手順 3 行で到達できる。
+
+**状態**: 完了（2026-12-10）。
+
+- 手順は `go run github.com/eukarya-inc/gofront/cmd/gofront@latest init myapp`、`cd myapp`、
+  `go tool gofront dev` の 3 行になった。`go tool` は go.mod のあるディレクトリでしか使えないので、最初の
+  1 回は `go run ...@latest` で起動する。`init` は `go mod init`（go.mod がなければ）と
+  `go get -tool` を実行し、gofront の版には実行中の版を記録する。
+- `dev` は esbuild の watch でビルドし、出力をメモリから配信する。`index.html` と `public/` は esbuild が
+  監視しないため、300ms ごとの更新時刻の確認で拾う。リロードは SSE で送り、ビルドエラーはページ上に重ねて表示する。
+  拡張子のないパスにはアプリを返すので、`--spa-fallback` 付きの静的ホストと同じくディープリンクが動く。
+- Node.js を外した `PATH` で `init` から `check` / `lint` / `build` / `dev` まで通し、ブラウザで表示、
+  保存での自動リロード、エラー表示、`public/` の変更での再読み込みを確認した。
+- HMR（状態を保ったままの差し替え）は入れていない。保存するとページ全体を読み込み直す。
+- `gofront.json` は導入しない。設定できるのは `--base`、`--outdir`、`--port` などのフラグだけで、
+  CI のワークフローなど、コマンドを書く場所に書けば足りる。規約から外れる設定（エントリの場所など）の要望が
+  出たときに改めて判断する。
 
 ### Phase 4: npm 依存管理の強化
 
