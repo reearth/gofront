@@ -383,9 +383,50 @@ AppImage など）、署名、アップデーターまで持っていて、作�
   テストを別パッケージに置くのは、package main のテストバイナリ（デスクトップ用のビルド）を作らないため。
   `go test ./...` は package main もコンパイルするので、C コンパイラなしでは `-tags purego` を付ける。
 
+### Phase 7: ブラウザで動くフロントエンドの単体テスト
+
+Vitest のブラウザモードに近い形で、TypeScript の単体テストを headless Chrome の中で動かす。Node.js の上で
+DOM をまねる（jsdom）のではなく、本物のブラウザで動かすので、Node.js なしで済み、ブラウザとの違いも出ない。
+
+- `gofront test` が、`*.test.ts(x)` と `*.spec.ts(x)` を見つけたら、esbuild でテストファイルごとにバンドルし、
+  Chrome のタブで一つずつ動かして結果を出す。そのあと、これまでどおり `go test` を動かす。
+  Chrome は E2E と同じものを使う。
+- テストの API は `gofront:test` モジュールで渡す。Vitest の書き方に寄せる（`describe`、`test`／`it`、
+  `beforeEach` などのフック、`expect` のよく使うマッチャー、`vi.fn` と `vi.spyOn`）。完全な互換は目指さない。
+  フックはグローバルにも置き、Testing Library の自動の後片付けが動くようにする。
+- `userEvent`（`click`、`dblClick`、`hover`、`type`、`clear`、`keyboard`）は、ページの中で DOM のイベントを
+  作るのではなく、gofront が Chrome DevTools Protocol で本物の入力として送る（Vitest のブラウザモードの
+  provider と同じ考え方）。
+- 型は、テンプレートの `src/gofront-test.d.ts` で渡す。
+- テンプレートに、アプリのコンポーネントを描画してクリックするテストを置く。
+- 後回し: ウォッチモード、ファイルやテスト名での絞り込み、`vi.mock`（モジュールの差し替え）、偽のタイマー、
+  スナップショット、カバレッジ、ソースマップでのエラー位置の表示。
+
+**完了条件**: `init` で作ったプロジェクトで、Node.js なしに `gofront test` がコンポーネントのテストを
+Chrome で動かし、失敗したテストを名前とメッセージで示す。
+
+**状態**: 完了（2026-12-11）。
+
+- テストファイルごとに、esbuild で「ランタイム → テストファイル → 実行」の順に読み込むバンドルを作り、
+  gofront が立てたローカルのサーバーから Chrome のタブで開く。結果は、ページが解決する Promise から受け取る。
+  `public/` もルートで配る。`import.meta.env.MODE` は `test`。
+- 出力は `go test` に寄せる。通ったファイルは1行、失敗したファイルはテスト名とメッセージとコンソール出力。
+  スタックトレースはバンドルの位置しか指さないので出さない。読み込みで投げたファイルや、終わらないファイルも
+  失敗として出す。単体テストが失敗しても `go test` は動かし、最後に失敗を返す。Go のパッケージがない
+  プロジェクト（`react` テンプレート）では `go test` を飛ばす。
+- `userEvent` は、ページがバインディング（`Runtime.addBinding`）で gofront に頼み、gofront が
+  `Input.dispatchMouseEvent` などで送る。イベントの `isTrusted` は true になる。
+- React は、ページがテスト環境だと宣言すると（`IS_REACT_ACT_ENVIRONMENT`）、`act()` の外の更新を警告する。
+  本物の入力は `act()` を通らないので、ランタイムは宣言せず、テンプレートは `flushSync` で描画する。
+  Testing Library は読み込み時に宣言するので、`userEvent` の間だけ宣言を外す（vitest-browser-react と同じ）。
+  Testing Library の `render`、`screen` と自動の後片付けが動くことを確かめた。
+- テンプレート: `react` はボタンのクリック、`fullstack` は `fetch` を `vi.spyOn` で差し替えて API の結果と
+  エラーを確かめる。`wails` は型だけを置く（バインディングの差し替えに `vi.mock` が要るため）。
+  examples の `react-pages`（ルーティング）と `fullstack`（Todo の追加・完了・削除）にもテストを置き、CI で動かす。
+
 ### 後続フェーズ（IDEA の範囲）
 
-Phase 6 までの CLI 体系の上に追加する。
+Phase 7 までの CLI 体系の上に追加する。
 
 | 対象 | 技術 | 補足 |
 | --- | --- | --- |
@@ -403,5 +444,5 @@ Phase 6 までの CLI 体系の上に追加する。
 | Go module 委譲（予備）の制約 | tsc の Go モジュールにはタグがなく、`go 1.27` を要求する。初回は tsc で約 3 分、Biome で約 35 秒かかる。タグ名で指定すると毎回約 60 秒かかる | pseudo-version で固定し、`go install` で事前ビルドしておく（Phase 0 で確認済み） |
 | npm 依存解決の正しさ | npm と解決結果が違うと、動かないバンドルや型エラーになる | Phase 4 の比較テストで担保する |
 | React Fast Refresh | 未対応。Live Reload で代替する | 需要が出たら esbuild プラグインで検討する |
-| フロントエンドの単体テスト | Node.js なしの成熟した選択肢がない | Phase 5 の E2E で代替し、単体テストは別途調査する |
+| フロントエンドの単体テスト | Node.js なしの成熟した選択肢がない | Phase 7 で、Chrome の中で動かす Vitest 風のランナーを gofront に持つ |
 | npmgo の成熟度 | 個人プロジェクトで利用者が少ない | インターフェースを薄く挟み、差し替え可能にしておく |

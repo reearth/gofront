@@ -250,6 +250,13 @@ func defines(base string, environ []string, dev bool) (map[string]string, error)
 	if dev {
 		mode = "development"
 	}
+	return modeDefines(base, environ, mode)
+}
+
+// modeDefines is defines for a mode by name; the browser unit tests use
+// "test", as Vitest does, which is a development build for React.
+func modeDefines(base string, environ []string, mode string) (map[string]string, error) {
+	dev := mode != "production"
 	env := map[string]any{
 		"MODE":     mode,
 		"PROD":     !dev,

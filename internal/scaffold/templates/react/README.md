@@ -8,5 +8,10 @@ go tool gofront dev      # serve with live reload
 go tool gofront check    # type-check (TypeScript 7)
 go tool gofront lint     # lint and check formatting (Biome); fmt formats
 go tool gofront build    # bundle into dist/
+go tool gofront test     # run src/*.test.tsx in headless Chrome
 go tool gofront add <package>
 ```
+
+`src/App.test.tsx` is a unit test: `gofront test` runs it in headless Chrome
+(Chrome or Chromium must be installed). Tests import their API from
+`gofront:test`, in the style of Vitest; `src/gofront-test.d.ts` has its types.

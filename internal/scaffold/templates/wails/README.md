@@ -31,6 +31,10 @@ the top folder, which builds the page first:
 go tool gofront test -frontend frontend -tags purego ./...
 ```
 
+The same command runs the page's unit tests, `frontend/src/*.test.tsx`, in
+headless Chrome before go test; tests import their API from `gofront:test`
+(types in `frontend/src/gofront-test.d.ts`).
+
 `-tags purego` lets go test compile the app's own package (and its unit
 tests, when you add some) without a C compiler, as `CGO_ENABLED=0` does for
 `wails3 build`.

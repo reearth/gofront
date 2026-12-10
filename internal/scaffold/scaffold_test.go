@@ -57,7 +57,7 @@ func TestWriteFullstack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"main.go", "api.go", "e2e_test.go", "dist/.gitignore", "Dockerfile", "src/main.tsx", "tsconfig.json"} {
+	for _, want := range []string{"main.go", "api.go", "e2e_test.go", "dist/.gitignore", "Dockerfile", "src/main.tsx", "src/App.test.tsx", "src/gofront-test.d.ts", "tsconfig.json"} {
 		if !slices.Contains(files, want) {
 			t.Errorf("%s not written (files: %v)", want, files)
 		}
@@ -81,6 +81,10 @@ func TestWriteFullstack(t *testing.T) {
 			}
 		}
 	}
+	// The fullstack test replaces the react one, which tests another App.
+	if b, _ := os.ReadFile(filepath.Join(dir, "src", "App.test.tsx")); !strings.Contains(string(b), "/api/hello") {
+		t.Error("src/App.test.tsx is not the fullstack template's")
+	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "src", "App.tsx")); !strings.Contains(string(b), "/api/hello") {
 		t.Error("App.tsx is the react template's")
 	}
@@ -98,7 +102,7 @@ func TestWriteWails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"main.go", "greetservice.go", "wails.yaml", ".gitignore", "frontend/package.json", "frontend/dist/.gitignore", "frontend/src/App.tsx", "tests/e2e_test.go"} {
+	for _, want := range []string{"main.go", "greetservice.go", "wails.yaml", ".gitignore", "frontend/package.json", "frontend/dist/.gitignore", "frontend/src/App.tsx", "frontend/src/gofront-test.d.ts", "tests/e2e_test.go"} {
 		if !slices.Contains(files, want) {
 			t.Errorf("%s not written (files: %v)", want, files)
 		}

@@ -6,7 +6,7 @@ gofront is one command for the frontend toolchain. It resolves npm dependencies
 and writes an npm-compatible `package-lock.json`, installs packages, and bundles
 the app with esbuild, all from Go. Node.js is not needed.
 
-> Status: early development (Phase 6 of the [roadmap](ROADMAP.md) is done).
+> Status: early development (Phase 7 of the [roadmap](ROADMAP.md) is done).
 > `init`, `dev`, `add`, `remove`, `update`, `install`, `build`, `check`, `lint`, `fmt` and `test` work.
 
 ## Start a project
@@ -56,7 +56,7 @@ as they are, and the output goes to `dist/`.
 | `gofront check [tsc args]` | Type-check with TypeScript 7 (`typescript@7` or later in devDependencies) |
 | `gofront lint [biome args]` | Run `biome check`: lint rules, formatting and import order, without writing. `--write` applies safe fixes |
 | `gofront fmt [biome args]` | Format and sort imports in place (`biome check --write --linter-enabled=false`) |
-| `gofront test [-frontend dir] [go test args]` | Build the app into its `dist/` (as `--target web`; `-frontend` names the folder of `index.html` when it is not the project folder) and run `go test` (`./...` by default), for end-to-end tests in headless Chrome |
+| `gofront test [-frontend dir] [go test args]` | Build the app into its `dist/` (as `--target web`; `-frontend` names the folder of `index.html` when it is not the project folder), run the [unit tests](#unit-tests) in headless Chrome, and run `go test` (`./...` by default; skipped when there are no Go packages), for end-to-end tests |
 
 Every command takes `-C <dir>` to run in another directory (for `init`, the
 directory a relative `dir` is relative to). `check`, `lint`, `fmt` and `test`
@@ -168,8 +168,60 @@ func TestTodos(t *testing.T) {
 `go tool gofront test` builds `dist/` (with base `/`, replacing what is there)
 and runs `go test`. Chrome or Chromium must be installed (`GOFRONT_CHROME`
 names another binary). Without Chrome, or with the frontend not built, plain
-`go test` skips these tests and `gofront test` fails them. There is no runner for
-JavaScript unit tests, which would need Node.js.
+`go test` skips these tests and `gofront test` fails them.
+
+## Unit tests
+
+`gofront test` runs the files `*.test.ts(x)` and `*.spec.ts(x)` (or `.js`, `.jsx`,
+`.mts`, `.mjs`) of the frontend folder, outside `node_modules/` and `dist/`, in headless Chrome,
+as Vitest's browser mode does: each file is bundled with esbuild and runs in its
+own page, so components render into a real DOM with real CSS. Tests import their
+API from `gofront:test`, which follows Vitest:
+
+```tsx
+import { expect, test, userEvent } from "gofront:test";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { App } from "./App";
+
+test("counts clicks", async () => {
+  const container = document.body.appendChild(document.createElement("div"));
+  flushSync(() => createRoot(container).render(<App />));
+  const button = container.querySelector("button");
+  if (!button) throw new Error("no button");
+  await userEvent.click(button); // real input, sent through Chrome DevTools Protocol
+  expect(button.textContent).toBe("Clicked 1 time");
+});
+```
+
+- `describe`, `test` / `it` (with `.skip`, `.only` and a timeout, 5 s by default),
+  `beforeAll`, `afterAll`, `beforeEach`, `afterEach` (10 s; a function that a
+  `before` hook returns runs as its `after` hook). The hooks are global too, so
+  Testing Library cleans up after each test. With `CI` set, a file with `.only` fails.
+- `expect` with Vitest's usual matchers (`toBe`, `toEqual`, `toContain`, `toThrow`,
+  `toHaveBeenCalledWith` and more), `.not`, `.resolves`, `.rejects` and asymmetric
+  matchers such as `expect.any(Number)`.
+- `vi.fn`, `vi.spyOn`, `vi.restoreAllMocks`, and `vi.waitFor` for what happens
+  after a render or a fetch.
+- `userEvent.click`, `dblClick`, `hover`, `type`, `clear` and `keyboard`: gofront
+  sends them to Chrome as real mouse and keyboard input, and each waits a frame
+  for React to render. Keys go in braces, as in Testing Library: `{Enter}`,
+  `{Tab}`, `{Backspace}`, `{ArrowLeft}`.
+- Each file has five minutes; a file that takes longer fails, with the tests
+  that finished. Dialogs (`alert`, `confirm`) are dismissed. The page's URL is
+  `/__gofront__/t0.html` and the like; a router test sets its own with
+  `history.replaceState`.
+- A file that does not build fails alone, and `go test` runs whatever the unit
+  tests do. Other runners' files with these names, such as Playwright's
+  `*.spec.ts`, are picked up too; keep them out of the frontend folder.
+- Render with `flushSync` from `react-dom`, as above, or with Testing Library
+  (`gofront add -D @testing-library/react @testing-library/dom`), whose `render`
+  and `screen` work as under Vitest. A bare `act()` makes React warn that the page
+  is not a test environment.
+- The types are in `src/gofront-test.d.ts`, which `init` writes; copy it from a
+  template into a project made before.
+- Not yet: watch mode, picking files or tests to run, `vi.mock`, fake timers,
+  snapshots, coverage and source locations in errors.
 
 ### npm compatibility
 
