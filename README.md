@@ -6,9 +6,8 @@ gofront is one command for the frontend toolchain. It resolves npm dependencies
 and writes an npm-compatible `package-lock.json`, installs packages, and bundles
 the app with esbuild, all from Go. Node.js is not needed.
 
-> Status: early development (Phases 0–7 of the [roadmap](ROADMAP.md) are done; Phase 8,
-> Cloudflare Workers, is implemented and awaits a deployment to a real account).
-> `init`, `dev`, `add`, `remove`, `update`, `install`, `build`, `check`, `lint`, `fmt` and `test` work.
+> Status: early development. Commands and flags may still change. `deploy` to Cloudflare
+> Workers is new and has not yet been tried against a real account.
 
 ## Start a project
 
@@ -311,7 +310,7 @@ test("counts clicks", async () => {
 - The lock is `package-lock.json` with lockfileVersion 3, so `npm ci` keeps working for people who use npm.
   It places packages the way npm 11 does: for sets of popular React packages (routers, state
   management, MUI, Radix, Ant Design, Chakra, charts, three.js and more; 752 lock entries in all)
-  the lock is identical to npm's. `go test -tags npmcompat ./internal/npm` compares them (it needs npm).
+  the lock is identical to npm's.
 - Lifecycle scripts (`postinstall` and so on) never run, since they need Node.js; `install` names
   the packages that have them. Packages that only work after their script are not supported.
 - Optional packages for other platforms (by `os`, `cpu` and, on Linux, `libc`) are not installed. This is how the native builds of tools such as TypeScript 7 and Biome arrive.
@@ -339,13 +338,17 @@ Known differences from npm, which leave a valid tree but possibly another layout
 
 ## Examples
 
-- [`examples/react-pages`](examples/react-pages) is a React app that
-  [the Pages workflow](.github/workflows/pages.yml) tests and builds with gofront, with
-  Node.js removed from `PATH`, and deploys to GitHub Pages.
+Each is built and tested with Go as the only SDK, without Node.js.
+
+- [`examples/react-pages`](examples/react-pages) is a React app with client-side routing,
+  published on GitHub Pages: https://reearth.github.io/gofront/
 - [`examples/fullstack`](examples/fullstack) is a todo app: a Go JSON API and a React page in one
-  binary and an 8 MB distroless container image. [CI](.github/workflows/ci.yml) tests it in
-  headless Chrome and builds the image, also without Node.js.
+  binary and an 8 MB distroless container image, with unit and end-to-end tests.
 - [`examples/edge`](examples/edge) is the Cloudflare Workers app of `init --template workers`.
-  CI runs it in workerd through `gofront dev` and builds it for deployment, without Node.js.
-- [`examples/desktop`](examples/desktop) is the Wails desktop app of `init --template wails`.
-  CI builds it for Linux, Windows and macOS without Node.js or a C compiler.
+- [`examples/desktop`](examples/desktop) is the Wails desktop app of `init --template wails`,
+  built for Linux, Windows and macOS without a C compiler.
+
+## Contributing and license
+
+Working on gofront itself is described in [CONTRIBUTING.md](CONTRIBUTING.md), and its plans in
+the [roadmap](ROADMAP.md). gofront is released under the [MIT License](LICENSE).
