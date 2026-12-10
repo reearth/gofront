@@ -4,10 +4,12 @@ package chrome
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/chromedp/chromedp"
 )
@@ -51,7 +53,9 @@ func Find() string {
 // Allocator returns a chromedp allocator context that starts the headless
 // Chrome at exe.
 func Allocator(ctx context.Context, exe string) (context.Context, context.CancelFunc) {
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(exe))
+	// A cold first start on a CI runner (fonts, profile, disk) can take
+	// longer than chromedp's 30s.
+	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(exe), chromedp.StartTimeout(60*time.Second))
 	if runtime.GOOS == "linux" {
 		// Containers, CI runners and Ubuntu 24.04's AppArmor often deny the
 		// user namespaces Chrome's sandbox needs. The tests load only the
@@ -59,4 +63,25 @@ func Allocator(ctx context.Context, exe string) (context.Context, context.Cancel
 		opts = append(opts, chromedp.NoSandbox)
 	}
 	return chromedp.NewExecAllocator(ctx, opts...)
+}
+
+// Start starts the headless Chrome at exe and returns the context of its
+// first tab. A start that times out is tried once more: on CI runners the
+// first start of a fresh Chrome has now and then hung without a word. The
+// context must have no deadline, which would stop the browser itself.
+func Start(ctx context.Context, exe string, opts ...chromedp.ContextOption) (context.Context, context.CancelFunc, error) {
+	var err error
+	for try := 0; try < 2; try++ {
+		allocCtx, cancelAlloc := Allocator(ctx, exe)
+		browserCtx, cancelBrowser := chromedp.NewContext(allocCtx, opts...)
+		if err = chromedp.Do(browserCtx); err == nil {
+			return browserCtx, func() { cancelBrowser(); cancelAlloc() }, nil
+		}
+		cancelBrowser()
+		cancelAlloc()
+		if !errors.Is(err, chromedp.ErrStartTimeout) || ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, nil, err
 }

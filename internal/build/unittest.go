@@ -129,13 +129,11 @@ func RunUnitTests(ctx context.Context, opts UnitOptions) (*UnitResult, error) {
 	defer srv.Close()
 	base := "http://" + ln.Addr().String()
 
-	allocCtx, cancelAlloc := chrome.Allocator(ctx, exe)
-	defer cancelAlloc()
-	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
-	defer cancelBrowser()
-	if err := chromedp.Do(browserCtx); err != nil {
+	browserCtx, cancelBrowser, err := chrome.Start(ctx, exe)
+	if err != nil {
 		return nil, fmt.Errorf("start Chrome (%s): %w", exe, err)
 	}
+	defer cancelBrowser()
 
 	locate := sourceLocator(opts.Dir, assets)
 	res := &UnitResult{}

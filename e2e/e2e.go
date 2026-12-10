@@ -236,17 +236,13 @@ func Browser(t testing.TB) context.Context {
 	if exe == "" {
 		stop(t, "Chrome not found: install Chrome or Chromium, or set GOFRONT_CHROME to its binary")
 	}
-	ctx, cancelAlloc := chrome.Allocator(context.Background(), exe)
-	ctx, cancelTab := chromedp.NewContext(ctx, chromedp.WithErrorf(t.Logf))
-	t.Cleanup(func() {
-		cancelTab()
-		cancelAlloc()
-	})
-	// The first run starts Chrome and must not have a deadline, which would
-	// stop the browser itself; the deadline goes on a context derived after.
-	if err := chromedp.Do(ctx); err != nil {
+	// Starting Chrome must not have a deadline, which would stop the
+	// browser itself; the deadline goes on a context derived after.
+	ctx, cancelChrome, err := chrome.Start(context.Background(), exe, chromedp.WithErrorf(t.Logf))
+	if err != nil {
 		t.Fatalf("start Chrome (%s): %v (run it by hand with --headless to see why)", exe, err)
 	}
+	t.Cleanup(cancelChrome)
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	t.Cleanup(cancel)
 	return ctx
