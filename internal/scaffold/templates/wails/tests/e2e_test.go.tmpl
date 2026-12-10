@@ -24,7 +24,9 @@ func TestGreet(t *testing.T) {
 	// another address.
 	t.Setenv("FRONTEND_DEVSERVER_URL", "")
 	t.Setenv("WAILS_SERVER_HOST", "")
-	url := e2e.ServeProgram(t, "..", "WAILS_SERVER_PORT", "-tags", "server")
+	// purego too: on Linux, some Wails packages use cgo and GTK even in the
+	// server build unless it is set.
+	url := e2e.ServeProgram(t, "..", "WAILS_SERVER_PORT", "-tags", "server,purego")
 	ctx := e2e.Browser(t)
 	if err := chromedp.Do(ctx,
 		chromedp.Navigate(url+"/"),
