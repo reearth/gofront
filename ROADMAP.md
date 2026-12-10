@@ -467,7 +467,7 @@ Wrangler（Node.js）に任せている。gofront はそれぞれを次のよう
 | ローカル実行 | Node.js の Wrangler（Miniflare）が workerd を動かす | npm の `workerd` のネイティブバイナリ（5 プラットフォーム）を直接起動する |
 | デプロイ | `wrangler deploy` | Cloudflare の API を Go から呼ぶ |
 
-- 設定は `wrangler.jsonc` の一部を読む（`name`、`compatibility_date`、`compatibility_flags`、`vars`、`assets`、
+- 設定は Wrangler と同じく `wrangler.json`、`wrangler.jsonc`、`wrangler.toml` の順に探し、その一部を読む（`name`、`compatibility_date`、`compatibility_flags`、`vars`、`assets`、
   `workers_dev`、`kv_namespaces`、`d1_databases`、`r2_buckets`）。後から Wrangler に移れるように、形式は合わせる。
 - グルー（`worker.mjs`、`runtime.mjs`、`wasm_exec.js`）は、プロジェクトが使う workers-go の
   `cmd/workers-assets-gen` を `go run` で動かして作る。`wasm_exec.js` は Go 本体のものに workers-go が手を入れた

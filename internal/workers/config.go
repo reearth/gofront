@@ -15,9 +15,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
-// Config is the part of wrangler.jsonc (or wrangler.json) that gofront
+// Config is the part of wrangler.jsonc (or wrangler.json, wrangler.toml) that gofront
 // reads. It keeps Wrangler's names, so that a project can move to Wrangler
 // later.
 type Config struct {
@@ -68,11 +70,10 @@ type R2Bucket struct {
 	BucketName string `json:"bucket_name"`
 }
 
-// ConfigFiles are the names LoadConfig looks for, in order.
-var ConfigFiles = []string{"wrangler.jsonc", "wrangler.json"}
+// ConfigFiles are the names LoadConfig looks for, in Wrangler's order.
+var ConfigFiles = []string{"wrangler.json", "wrangler.jsonc", "wrangler.toml"}
 
-// LoadConfig reads the Worker's configuration in dir. Wrangler's TOML form
-// is not read: gofront asks for the JSON one.
+// LoadConfig reads the Worker's configuration in dir.
 func LoadConfig(dir string) (*Config, error) {
 	for _, name := range ConfigFiles {
 		p := filepath.Join(dir, name)
@@ -83,6 +84,11 @@ func LoadConfig(dir string) (*Config, error) {
 		if err != nil {
 			return nil, err
 		}
+		if strings.HasSuffix(name, ".toml") {
+			if data, err = tomlToJSON(data); err != nil {
+				return nil, fmt.Errorf("%s: %w", p, err)
+			}
+		}
 		c, err := parseConfig(data)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", p, err)
@@ -90,10 +96,17 @@ func LoadConfig(dir string) (*Config, error) {
 		c.Path = p
 		return c, nil
 	}
-	if _, err := os.Stat(filepath.Join(dir, "wrangler.toml")); err == nil {
-		return nil, fmt.Errorf("gofront reads wrangler.jsonc, not wrangler.toml: write the configuration as JSON in %s", filepath.Join(dir, "wrangler.jsonc"))
+	return nil, fmt.Errorf("no wrangler.jsonc, wrangler.json or wrangler.toml in %s: it configures the Worker, as for Wrangler", dir)
+}
+
+// tomlToJSON turns wrangler.toml into the JSON form of the configuration,
+// which has the same keys. Dates written without quotes become strings.
+func tomlToJSON(data []byte) ([]byte, error) {
+	var v map[string]any
+	if err := toml.Unmarshal(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF")), &v); err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("no wrangler.jsonc in %s", dir)
+	return json.Marshal(v)
 }
 
 // known are the top-level keys gofront reads, and those it has no use for

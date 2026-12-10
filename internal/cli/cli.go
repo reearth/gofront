@@ -47,7 +47,7 @@ func init() {
 		{"lint", "check lint rules and formatting with Biome", runLint},
 		{"fmt", "format and sort imports with Biome", runFmt},
 		{"test", "run the frontend's unit tests in headless Chrome", runTest},
-		{"deploy", "build the app and its Go Worker and deploy them to Cloudflare Workers", runDeploy},
+		{"deploy", "build the app and its Go Worker and deploy them to Cloudflare Workers (configured by wrangler.jsonc or wrangler.toml)", runDeploy},
 		{"version", "print the gofront version", runVersion},
 	}
 }

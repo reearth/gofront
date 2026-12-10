@@ -24,11 +24,13 @@ func runDeploy(ctx context.Context, e *env, args []string) error {
 	fs.Usage = func() {
 		fmt.Fprint(e.stderr, `Usage: gofront deploy [flags]
 
-Deploys the project to Cloudflare Workers: builds the frontend into the
-assets directory of wrangler.jsonc (when there is an index.html), builds the
+Deploys the project to Cloudflare Workers, the only target for now, as
+Wrangler's configuration says: wrangler.json, wrangler.jsonc or
+wrangler.toml. It builds the frontend into the configuration's
+assets.directory (when there is an index.html), builds the
 Go Worker for js/wasm with workers-go's glue, uploads the assets and the
 Worker, and publishes it at workers.dev (or, with workers_dev: false, takes
-it off there). Keys of wrangler.jsonc that gofront would drop, such as
+it off there). Keys of the configuration that gofront would drop, such as
 Durable Objects or routes, stop it: deploy those with Wrangler.
 
 CLOUDFLARE_API_TOKEN (a token that may edit Workers) and
@@ -43,7 +45,7 @@ Flags:
 	}
 	cfg, err := workers.LoadConfig(*dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("deploy goes to Cloudflare Workers, the only target for now: %w", err)
 	}
 	if u := cfg.Unsupported(); len(u) > 0 {
 		return fmt.Errorf("%s has %s, which gofront does not deploy: the upload would drop them from the Worker on Cloudflare; deploy it with Wrangler, or remove them", filepath.Base(cfg.Path), strings.Join(u, ", "))

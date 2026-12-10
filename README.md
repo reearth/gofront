@@ -58,7 +58,7 @@ as they are, and the output goes to `dist/`.
 | `gofront check [tsc args]` | Type-check with TypeScript 7 (`typescript@7` or later in devDependencies) |
 | `gofront lint [biome args]` | Run `biome check`: lint rules, formatting and import order, without writing. `--write` applies safe fixes |
 | `gofront fmt [biome args]` | Format and sort imports in place (`biome check --write --linter-enabled=false`) |
-| `gofront deploy [--worker pkg] [--dry-run]` | Build the page and the Go Worker and deploy both to [Cloudflare Workers](#cloudflare-workers) |
+| `gofront deploy [--worker pkg] [--dry-run]` | Build the page and the Go Worker and deploy both to [Cloudflare Workers](#cloudflare-workers), the only target for now, as `wrangler.jsonc` or `wrangler.toml` configures |
 | `gofront test [-t regexp] [--timeout 5m] [file filters]` | Run the [unit tests](#unit-tests) in headless Chrome; arguments pick the files whose paths contain them, and `-t` the tests whose names match. Go tests, [end-to-end tests](#end-to-end-tests) among them, run with `go test` |
 
 Every command takes `-C <dir>` to run in another directory (for `init`, the
@@ -162,7 +162,8 @@ go tool gofront dev --worker .   # page on localhost:5173; the Worker in workerd
 go tool gofront deploy           # with CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID set
 ```
 
-- The configuration is Wrangler's `wrangler.jsonc` (or `wrangler.json`), of which gofront
+- The configuration is Wrangler's `wrangler.json`, `wrangler.jsonc` or `wrangler.toml` (the
+  first found, in that order, as Wrangler looks), of which gofront
   reads `name`, `compatibility_date`, `compatibility_flags`, `vars`, `assets`, `workers_dev`,
   `kv_namespaces`, `d1_databases` and `r2_buckets`, and names the keys it ignores. A project
   can move to Wrangler later. `deploy` refuses keys it would drop from the deployed Worker,

@@ -135,3 +135,50 @@ func TestNavigation(t *testing.T) {
 		t.Error("no assets")
 	}
 }
+
+func TestLoadConfigTOML(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "wrangler.toml"), []byte(`name = "app"
+compatibility_date = 2026-12-01 # a TOML date, without quotes
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+GREETING = "hi"
+LIMIT = 3
+
+[assets]
+directory = "./dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[kv_namespaces]]
+binding = "KV"
+id = "kv1"
+
+[env.staging]
+name = "app-staging"
+`), 0o644)
+	c, err := LoadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Name != "app" || c.CompatibilityDate != "2026-12-01" || c.Vars["GREETING"] != "hi" || c.Vars["LIMIT"] != float64(3) ||
+		c.Assets.NotFoundHandling != "single-page-application" || len(c.KVNamespaces) != 1 || c.KVNamespaces[0].ID != "kv1" {
+		t.Errorf("config = %+v", c)
+	}
+	if !slices.Equal(c.Ignored, []string{"env"}) || filepath.Base(c.Path) != "wrangler.toml" {
+		t.Errorf("ignored = %q, path = %s", c.Ignored, c.Path)
+	}
+
+	// wrangler.json comes first, as for Wrangler.
+	os.WriteFile(filepath.Join(dir, "wrangler.json"), []byte(`{"name": "json", "compatibility_date": "2026-12-01"}`), 0o644)
+	if c, err := LoadConfig(dir); err != nil || c.Name != "json" {
+		t.Errorf("with wrangler.json: %+v, %v", c, err)
+	}
+
+	os.WriteFile(filepath.Join(dir, "wrangler.toml"), []byte("name = "), 0o644)
+	os.Remove(filepath.Join(dir, "wrangler.json"))
+	if _, err := LoadConfig(dir); err == nil || !strings.Contains(err.Error(), "wrangler.toml") {
+		t.Errorf("bad TOML: %v", err)
+	}
+}
