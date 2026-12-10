@@ -1,0 +1,17 @@
+module github.com/eukarya-inc/gofront/examples/react-pages
+
+go 1.26
+
+tool github.com/eukarya-inc/gofront/cmd/gofront
+
+require (
+	github.com/Masterminds/semver/v3 v3.5.0 // indirect
+	github.com/eukarya-inc/gofront v0.0.0 // indirect
+	github.com/evanw/esbuild v0.28.2 // indirect
+	github.com/sopranoworks/npmgo v0.5.0 // indirect
+	golang.org/x/sys v0.0.0-20220715151400-c0bba94af5f8 // indirect
+)
+
+// The example builds with the gofront in this repository. A project of your
+// own drops this line and requires a released version instead.
+replace github.com/eukarya-inc/gofront => ../..

@@ -1,0 +1,79 @@
+# Builds examples/react-pages with gofront and deploys it to GitHub Pages.
+#
+# The point of the example is that Go is the only SDK the project needs, so
+# this workflow sets up Go and nothing else, and runs gofront with Node.js
+# removed from PATH. (The actions/* steps themselves run on the Node.js that
+# ships inside the runner; that is the Actions platform, not the project.)
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  # Cancelling a deployment half way can leave Pages in a bad state; only
+  # superseded pull request builds are cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read # actions/configure-pages reads the site settings
+    defaults:
+      run:
+        working-directory: examples/react-pages
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            examples/react-pages/go.sum
+
+      - id: pages
+        if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Install, check the lock and build with Go only
+        env:
+          # "/<repo>" on a project site, empty on a user or custom-domain site.
+          # Pull requests do not configure Pages; they build as a project site.
+          BASE_PATH: ${{ github.event_name == 'pull_request' && format('/{0}', github.event.repository.name) || steps.pages.outputs.base_path }}
+          GOFRONT_PUBLIC_COMMIT: ${{ github.sha }}
+        run: |
+          export PATH="$(go env GOROOT)/bin:/usr/bin:/bin"
+          if command -v node || command -v npm; then
+            echo "::error::Node.js is still on PATH; this build would not prove anything"
+            exit 1
+          fi
+          go tool gofront install --frozen
+          go tool gofront build --base "$BASE_PATH/" --spa-fallback
+
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: examples/react-pages/dist
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
