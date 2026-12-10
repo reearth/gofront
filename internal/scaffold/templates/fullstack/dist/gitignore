@@ -1,2 +1,5 @@
+# Written by "gofront build --target web". Commit this file: it keeps this
+# folder in the repository, so that //go:embed compiles before the frontend
+# is built. The build output itself stays out of git.
 *
 !.gitignore

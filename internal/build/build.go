@@ -189,7 +189,7 @@ func esbuildOptions(dir, outDir, base string, entries []*entry, define map[strin
 		PublicPath: base + "assets/",
 		Define:     define,
 		Loader:     assetLoaders,
-		Plugins:    []api.Plugin{publicURLs(base)},
+		Plugins:    []api.Plugin{publicURLs(base), wailsTypedEvents(dir)},
 		Metafile:   true,
 		LogLevel:   api.LogLevelWarning,
 	}

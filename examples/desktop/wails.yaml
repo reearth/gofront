@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://v3.wails.io/schemas/wails.v3.json
+#
+# Wails reads this file when WAILS_EXP_USE_WAKE is set (its YAML builds are
+# experimental). The frontend steps run gofront in frontend/, so Node.js is
+# not needed.
+version: 3
+project:
+  name: "desktop"
+  product_name: "desktop"
+  identifier: "com.example.desktop"
+  version: 0.1.0
+frontend:
+  directory: frontend
+  install: [go, tool, gofront, install]
+  build: [go, tool, gofront, build, --target, web]
+  dev: [go, tool, gofront, dev]

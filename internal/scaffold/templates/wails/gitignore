@@ -1,0 +1,4 @@
+# Built by wails3 build and dev.
+bin/
+.wails/
+frontend/node_modules/

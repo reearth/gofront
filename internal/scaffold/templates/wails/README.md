@@ -1,0 +1,30 @@
+# {{name}}
+
+A desktop app: a Go backend and a React + TypeScript page in a native window,
+made with [Wails](https://wails.io) and [gofront](https://github.com/eukarya-inc/gofront).
+Go is the only SDK it needs, with `CGO_ENABLED=0` (see the end).
+
+Wails builds from `wails.yaml`, which is experimental in Wails and read only
+with `WAILS_EXP_USE_WAKE` set:
+
+```sh
+export WAILS_EXP_USE_WAKE=1
+go tool wails3 dev                     # the app in a window; reloads on save
+go tool wails3 build                   # bin/{{slug}} (an .app on macOS)
+CGO_ENABLED=0 go tool wails3 build     # the same without a C compiler (experimental on macOS and Linux)
+```
+
+`wails.yaml` has Wails run gofront for the frontend steps. In `frontend/`:
+
+```sh
+go tool gofront check    # type-check (TypeScript 7)
+go tool gofront lint     # lint and check formatting (Biome); fmt formats
+go tool gofront add <package>
+```
+
+The methods of `GreetService` are callable from the page through
+`frontend/bindings`, which Wails generates from the Go code on every build
+(`go tool wails3 generate bindings -ts -i` does it by hand).
+
+Without `CGO_ENABLED=0`, macOS needs the Xcode Command Line Tools. Linux
+needs GTK 4 and WebKitGTK 6 to build and to run.

@@ -6,7 +6,7 @@ gofront is one command for the frontend toolchain. It resolves npm dependencies
 and writes an npm-compatible `package-lock.json`, installs packages, and bundles
 the app with esbuild, all from Go. Node.js is not needed.
 
-> Status: early development (Phase 5 of the [roadmap](ROADMAP.md) is done).
+> Status: early development (Phase 6 of the [roadmap](ROADMAP.md) is done).
 > `init`, `dev`, `add`, `remove`, `update`, `install`, `build`, `check`, `lint`, `fmt` and `test` work.
 
 ## Start a project
@@ -24,7 +24,8 @@ you save.
 
 `init --template fullstack` writes a Go API with the page embedded in its
 binary instead (see [below](#a-go-server-with-the-frontend-inside)); develop
-it with `go tool gofront dev --go . --proxy /api`.
+it with `go tool gofront dev --go . --proxy /api`. `init --template wails`
+writes a desktop app (see [below](#desktop-apps-with-wails)).
 
 While this repository is private, Go needs `GOPRIVATE=github.com/eukarya-inc/*`
 (and git access to the repository) to fetch it.
@@ -45,7 +46,7 @@ as they are, and the output goes to `dist/`.
 
 | Command | What it does |
 | --- | --- |
-| `gofront init [--template react\|fullstack] [--module path] [--no-install] [dir]` | Write a new project into `dir` (default: the current directory), add gofront to its `go.mod` and install packages. `fullstack` adds a Go server that embeds the page, with an API test, an end-to-end test and a Dockerfile. An existing `README.md` or `.gitignore` is kept; any other file in the way stops it |
+| `gofront init [--template react\|fullstack\|wails] [--module path] [--no-install] [dir]` | Write a new project into `dir` (default: the current directory), add gofront to its `go.mod` and install packages. `fullstack` adds a Go server that embeds the page, with an API test, an end-to-end test and a Dockerfile. `wails` writes a Wails desktop app with the page in `frontend/`. An existing `README.md` or `.gitignore` is kept; any other file in the way stops it |
 | `gofront dev [--port 5173] [--strict-port] [--host localhost] [--base /] [--proxy /api=:8080]... [--go pkg]` | Serve the app from memory, rebuilding on change and reloading open pages. Build errors show over the page; unknown paths without an extension get the app, for client-side routing. `--proxy` forwards a path and everything below it, unchanged and with the same `Host`, to another server such as your Go API. `--go .` builds and runs that Go server itself, with `$PORT` set, and rebuilds and restarts it when its Go files change; a `--proxy /api` without a target goes to it. Under `wails3 dev`, the port comes from `WAILS_VITE_PORT` |
 | `gofront add [-D \| -O] [-E] <pkg>[@<range or tag>]...` | Add packages to `package.json`, update the lock, install |
 | `gofront remove <pkg>...` | Remove packages from `package.json` (`peerDependencies` included), the lock and `node_modules/` |
@@ -115,6 +116,34 @@ go generate && go build    # page, then binary
   compile errors show over the page), then the page reloads; the page calls the API on its own
   origin, as in production. A server you run yourself takes `--proxy /api=:8080` instead.
 
+## Desktop apps with Wails
+
+[Wails](https://wails.io) v3 builds the app (the window, the bindings
+between Go and the page, `.app` bundles, installers, signing), and runs
+gofront for the frontend steps. `init --template wails` sets this up: it
+adds Wails to `go.mod` and its `wails3` command as a Go tool, writes a `wails.yaml`
+whose frontend steps are gofront, and generates the bindings.
+
+```yaml
+frontend:
+  directory: frontend
+  install: [go, tool, gofront, install]
+  build: [go, tool, gofront, build, --target, web]
+  dev: [go, tool, gofront, dev]
+```
+
+```sh
+export WAILS_EXP_USE_WAKE=1            # wails.yaml builds are experimental in Wails
+go tool wails3 dev                     # a window that reloads on save
+CGO_ENABLED=0 go tool wails3 build -targets darwin/arm64,windows/amd64,linux/amd64
+```
+
+- Under `wails3 dev`, `gofront dev` listens on the port Wails gives it in `WAILS_VITE_PORT`.
+- gofront does what Wails's Vite plugin does for typed events: when `bindings/` has the
+  generated event types, the runtime loads them.
+- With `CGO_ENABLED=0`, Wails builds macOS and Linux apps with its experimental `purego`
+  backend, so no C compiler is needed. Linux still needs GTK 4 and WebKitGTK 6 to run the app.
+
 ## End-to-end tests
 
 The [`e2e`](e2e) package runs Go tests against the app in headless Chrome with
@@ -178,3 +207,5 @@ Known differences from npm, which leave a valid tree but possibly another layout
 - [`examples/fullstack`](examples/fullstack) is a todo app: a Go JSON API and a React page in one
   binary and an 8 MB distroless container image. [CI](.github/workflows/ci.yml) tests it in
   headless Chrome and builds the image, also without Node.js.
+- [`examples/desktop`](examples/desktop) is the Wails desktop app of `init --template wails`.
+  CI builds it for Linux, Windows and macOS without Node.js or a C compiler.

@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
-      - run: test -z "$(gofmt -l cmd internal web e2e)" || { gofmt -l cmd internal web e2e; exit 1; }
+      - run: test -z "$(gofmt -l cmd internal web e2e examples)" || { gofmt -l cmd internal web e2e examples; exit 1; }
       - run: go vet ./...
       # The e2e package's own test drives the runner's Chrome.
       - run: go test ./...
@@ -53,3 +53,31 @@ jobs:
       - name: Build the container image
         working-directory: .
         run: docker build -f examples/fullstack/Dockerfile .
+
+  # examples/desktop: a Wails desktop app whose frontend steps run gofront,
+  # built for three platforms with Go as the only SDK: CGO_ENABLED=0 has Wails
+  # use its purego backend, so the C compiler of the runner goes unused.
+  desktop:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/desktop
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            examples/desktop/go.sum
+      - name: Install, type-check, lint and build with Go only
+        run: |
+          export PATH="$(go env GOROOT)/bin:/usr/bin:/bin"
+          if command -v node || command -v npm; then
+            echo "::error::Node.js is still on PATH; this build would not prove anything"
+            exit 1
+          fi
+          (cd frontend && go tool gofront install --frozen && go tool gofront check && go tool gofront lint --reporter=github)
+          export WAILS_EXP_USE_WAKE=1 CGO_ENABLED=0
+          go tool wails3 build -targets linux/amd64,windows/amd64,darwin/arm64
+          ls -l bin

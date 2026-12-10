@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // The templates are embedded with "all:" for dotfiles, but .gitignore is
@@ -31,8 +32,44 @@ var renames = map[string]string{"gitignore": ".gitignore"}
 // base's files of the same name.
 var bases = map[string]string{"fullstack": "react"}
 
-// devCommands is how to start developing a project of the template.
-var devCommands = map[string]string{"fullstack": "go tool gofront dev --go . --proxy /api"}
+// Info is what init does for a template besides writing its files.
+type Info struct {
+	// Frontend is the folder of package.json, relative to the project.
+	Frontend string
+	// Go lists go commands (their arguments) to run once gofront is a tool
+	// of the module and go mod tidy has run; Get lists those to run before
+	// tidy, such as adding a tool.
+	Get, Go [][]string
+	// NPMFromGo maps npm packages of package.json to the Go module whose
+	// version they must have, written into package.json before installing.
+	NPMFromGo map[string]string
+	// Next lists the commands that start developing, run in the project.
+	Next []string
+}
+
+var infos = map[string]Info{
+	"react":     {Next: []string{"go tool gofront dev"}},
+	"fullstack": {Next: []string{"go tool gofront dev --go . --proxy /api"}},
+	"wails": {
+		Frontend: "frontend",
+		// wails3 comes from the module of the library, so the two stay at
+		// the same version.
+		Get: [][]string{
+			{"get", "github.com/wailsapp/wails/v3@latest"},
+			{"get", "-tool", "github.com/wailsapp/wails/v3/cmd/wails3"},
+		},
+		// The bindings exist before the first wails3 dev, so that the page
+		// type-checks right away. Wails writes them again on every build.
+		// purego as Wails's own builds use without a C compiler: on a host
+		// without one, the default (cgo) files of Wails do not compile.
+		Go:        [][]string{{"tool", "wails3", "generate", "bindings", "-f", "-tags=purego", "-ts", "-i"}},
+		NPMFromGo: map[string]string{"@wailsio/runtime": "github.com/wailsapp/wails/v3"},
+		Next:      []string{"go tool wails3 dev   (with WAILS_EXP_USE_WAKE=1 set; see README.md)"},
+	},
+}
+
+// InfoOf returns the Info of template.
+func InfoOf(template string) Info { return infos[template] }
 
 // optional files are kept when the directory has them already, as a fresh
 // clone of a new GitHub repository does.
@@ -40,8 +77,32 @@ var optional = []string{"README.md", ".gitignore"}
 
 // Vars are what the templates fill in.
 type Vars struct {
-	Name   string // {{name}}: the npm package name, also the app's title
-	Binary string // {{binary}}: the name go build gives the program
+	Name       string // {{name}}: the npm package name, also the app's title
+	Binary     string // {{binary}}: the name go build gives the program
+	ImportPath string // {{importpath}}: the Go import path of the project
+}
+
+// slug is {{slug}}: Name as Wails names the binary of a project (lowercase
+// letters and digits, other runs of characters as one "-"), which is also
+// valid in a macOS bundle identifier.
+func (v Vars) slug() string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(v.Name) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			dash = false
+			b.WriteRune(r)
+		} else {
+			dash = true
+		}
+	}
+	if b.Len() == 0 {
+		return "app"
+	}
+	return b.String()
 }
 
 // Templates lists the template names.
@@ -74,14 +135,6 @@ func HasGo(template string) bool {
 		}
 	}
 	return false
-}
-
-// DevCommand is the command that starts developing a project of template.
-func DevCommand(template string) string {
-	if c, ok := devCommands[template]; ok {
-		return c
-	}
-	return "go tool gofront dev"
 }
 
 // sources maps the files a template writes, relative to the project, to
@@ -137,7 +190,7 @@ func Write(dir, template string, vars Vars) (written, kept []string, err error) 
 		return nil, nil, fmt.Errorf("%s already has %s; init writes only into a new or empty project", dir, strings.Join(existing, ", "))
 	}
 
-	fill := strings.NewReplacer("{{name}}", vars.Name, "{{binary}}", vars.Binary)
+	fill := strings.NewReplacer("{{name}}", vars.Name, "{{binary}}", vars.Binary, "{{importpath}}", vars.ImportPath, "{{slug}}", vars.slug())
 	for _, rel := range written {
 		b, err := templates.ReadFile(files[rel])
 		if err != nil {

@@ -6,15 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strings"
 
-	"github.com/eukarya-inc/gofront/internal/npm"
 	"github.com/eukarya-inc/gofront/internal/pkgjson"
 	"github.com/eukarya-inc/gofront/internal/scaffold"
 )
@@ -66,7 +67,8 @@ func runInit(ctx context.Context, e *env, args []string) error {
 	if err := os.MkdirAll(abs, 0o755); err != nil {
 		return err
 	}
-	vars := scaffold.Vars{Name: name, Binary: g.binary(abs, cmp.Or(*module, name))}
+	importPath := g.importPath(abs, cmp.Or(*module, name))
+	vars := scaffold.Vars{Name: name, Binary: binaryName(importPath), ImportPath: importPath}
 	written, kept, err := scaffold.Write(abs, *template, vars)
 	if err != nil {
 		return err
@@ -77,31 +79,71 @@ func runInit(ctx context.Context, e *env, args []string) error {
 	}
 
 	// From here on the files exist and init cannot simply be run again, so
-	// a failure says how to finish by hand.
-	getTool := "go get -tool " + toolPackage + "@" + selfVersion()
-	if err := g.addTool(ctx, e, abs, cmp.Or(*module, name)); err != nil {
-		if scaffold.HasGo(*template) {
-			return finishByHand(err, dir, getTool, "go mod tidy", "go tool gofront install")
-		}
-		return finishByHand(err, dir, getTool, "go tool gofront install")
+	// a failure says how to finish by hand: the steps not yet done.
+	info := scaffold.InfoOf(*template)
+	front := filepath.Join(abs, filepath.FromSlash(info.Frontend))
+	goStep := func(args ...string) initStep {
+		return initStep{"go " + strings.Join(args, " "), func() error { return g.run(ctx, e, abs, args...) }}
 	}
-	// The template's Go files import more than gofront (chromedp for its
-	// end-to-end test), and tidy records those.
-	if scaffold.HasGo(*template) {
-		if err := g.run(ctx, e, abs, "mod", "tidy"); err != nil {
-			return finishByHand(err, dir, "go mod tidy", "go tool gofront install")
-		}
-	}
-	if !*noInstall {
-		pj, err := pkgjson.Read(filepath.Join(abs, "package.json"))
-		if err == nil {
-			var reg *npm.Registry
-			if reg, err = registry(e, abs); err == nil {
-				err = resolveAndInstall(ctx, e, abs, reg, pj, installOptions{})
+	steps := []initStep{{"go get -tool " + toolPackage + "@" + selfVersion(), func() error {
+		return g.addTool(ctx, e, abs, cmp.Or(*module, name))
+	}}}
+	for _, args := range info.Get {
+		// A module that requires the package already keeps its version
+		// rather than being moved to @latest.
+		if mod, ok := strings.CutSuffix(args[len(args)-1], "@latest"); ok && args[0] == "get" && g.gomod != "" {
+			if v := g.moduleVersion(ctx, abs, mod); v != "" {
+				e.logf("keeping %s %s of the module", mod, v)
+				continue
 			}
 		}
-		if err != nil {
-			return finishByHand(err, dir, "go tool gofront install")
+		steps = append(steps, goStep(args...))
+	}
+	// The template's Go files import more than gofront (chromedp for an
+	// end-to-end test, say), and tidy records those.
+	if scaffold.HasGo(*template) {
+		steps = append(steps, goStep("mod", "tidy"))
+	}
+	for _, args := range info.Go {
+		steps = append(steps, goStep(args...))
+	}
+	install := "go tool gofront install"
+	if info.Frontend != "" {
+		install = "go tool gofront install -C " + filepath.ToSlash(info.Frontend)
+	}
+	if len(info.NPMFromGo) > 0 {
+		var desc []string
+		for _, pkg := range slices.Sorted(maps.Keys(info.NPMFromGo)) {
+			desc = append(desc, fmt.Sprintf("set %s in %s to the version \"go list -m %s\" prints, without the v",
+				pkg, filepath.ToSlash(filepath.Join(info.Frontend, "package.json")), info.NPMFromGo[pkg]))
+		}
+		steps = append(steps, initStep{strings.Join(desc, "\n  "), func() error {
+			return g.alignNPM(ctx, abs, front, info.NPMFromGo)
+		}})
+	}
+	if !*noInstall {
+		steps = append(steps, initStep{install, func() error {
+			pj, err := pkgjson.Read(filepath.Join(front, "package.json"))
+			if err != nil {
+				return err
+			}
+			reg, err := registry(e, front)
+			if err != nil {
+				return err
+			}
+			return resolveAndInstall(ctx, e, front, reg, pj, installOptions{})
+		}})
+	}
+	for i, st := range steps {
+		if err := st.run(); err != nil {
+			var left []string
+			for _, s := range steps[i:] {
+				left = append(left, s.desc)
+			}
+			if *noInstall {
+				left = append(left, install)
+			}
+			return finishByHand(err, dir, left...)
 		}
 	}
 
@@ -110,10 +152,58 @@ func runInit(ctx context.Context, e *env, args []string) error {
 		e.logf("  cd %s", dir)
 	}
 	if *noInstall {
-		e.logf("  go tool gofront install")
+		e.logf("  %s", install)
 	}
-	e.logf("  %s", scaffold.DevCommand(*template))
+	for _, c := range info.Next {
+		e.logf("  %s", c)
+	}
 	return nil
+}
+
+// initStep is a step of init after the files are written.
+type initStep struct {
+	desc string // the command that does it by hand
+	run  func() error
+}
+
+// alignNPM sets the npm packages of the package.json in front to the
+// versions of the Go modules they belong with, such as @wailsio/runtime to
+// the version of Wails. A Go module at a commit (a pseudo-version) has no
+// npm release of its own; its package gets "latest", as wails3 init does.
+func (g *goEnv) alignNPM(ctx context.Context, abs, front string, npmFromGo map[string]string) error {
+	path := filepath.Join(front, "package.json")
+	pj, err := pkgjson.Read(path)
+	if err != nil {
+		return err
+	}
+	for pkg, mod := range npmFromGo {
+		v := g.moduleVersion(ctx, abs, mod)
+		if v == "" {
+			return fmt.Errorf("go list -m %s: the module does not require it", mod)
+		}
+		spec := strings.TrimPrefix(v, "v")
+		if pseudoVersion.MatchString(v) {
+			spec = "latest"
+		}
+		if err := pj.SetSpec(pkgjson.Dependencies, pkg, spec); err != nil {
+			return err
+		}
+	}
+	return pj.Write()
+}
+
+var pseudoVersion = regexp.MustCompile(`\d{14}-[0-9a-f]{12}(\+incompatible)?$`)
+
+// moduleVersion returns the version of mod that the module of dir
+// requires, "" when it does not require it.
+func (g *goEnv) moduleVersion(ctx context.Context, dir, mod string) string {
+	cmd := exec.CommandContext(ctx, g.bin, "list", "-m", "-f", "{{.Version}}", mod)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func finishByHand(err error, dir string, steps ...string) error {
@@ -193,42 +283,42 @@ func (g *goEnv) run(ctx context.Context, e *env, dir string, args ...string) err
 	return nil
 }
 
-// binary is the name go build gives the program in dir: the last element
-// of its import path. newModule is the module path a new go.mod gets.
-func (g *goEnv) binary(dir, newModule string) string {
-	importPath := newModule
-	if g.gomod != "" {
-		importPath = filepath.Base(dir)
-		if sameDir(filepath.Dir(g.gomod), dir) {
-			if b, err := os.ReadFile(g.gomod); err == nil {
-				if m := moduleLine.FindSubmatch(b); m != nil {
-					importPath = strings.Trim(string(m[1]), `"`)
-				}
+// importPath is the import path of the package in dir. newModule is the
+// module path a new go.mod gets.
+func (g *goEnv) importPath(dir, newModule string) string {
+	if g.gomod == "" {
+		return newModule
+	}
+	root := filepath.Dir(g.gomod)
+	b, err := os.ReadFile(g.gomod)
+	m := moduleLine.FindSubmatch(b)
+	rel, relErr := filepath.Rel(root, dir)
+	if err != nil || m == nil || relErr != nil {
+		return filepath.Base(dir)
+	}
+	if r, e1 := filepath.EvalSymlinks(root); e1 == nil {
+		if d, e2 := filepath.EvalSymlinks(dir); e2 == nil {
+			if r2, e3 := filepath.Rel(r, d); e3 == nil {
+				rel = r2 // macOS's /var and /private/var
 			}
 		}
 	}
-	// As go build does, skip a major version suffix: example.com/app/v2
-	// builds "app".
+	return path.Join(strings.Trim(string(m[1]), `"`), filepath.ToSlash(rel))
+}
+
+// binaryName is the name go build gives the program of importPath: its
+// last element, skipping a major version suffix (example.com/app/v2 builds
+// "app").
+func binaryName(importPath string) string {
 	if base := path.Base(importPath); majorSuffix.MatchString(base) && path.Dir(importPath) != "." {
 		return path.Base(path.Dir(importPath))
 	}
 	return path.Base(importPath)
 }
 
-var majorSuffix = regexp.MustCompile(`^v[2-9][0-9]*$`)
-
-// sameDir compares folders through symlinks, such as macOS's /var and
-// /private/var.
-func sameDir(a, b string) bool {
-	ra, err1 := filepath.EvalSymlinks(a)
-	rb, err2 := filepath.EvalSymlinks(b)
-	if err1 != nil || err2 != nil {
-		return a == b
-	}
-	return ra == rb
-}
-
 var moduleLine = regexp.MustCompile(`(?m)^module\s+(\S+)`)
+
+var majorSuffix = regexp.MustCompile(`^v[2-9][0-9]*$`)
 
 // selfVersion is the version to record for gofront: the one running, when it
 // was installed or run as a module version (go run ...@latest), else latest.

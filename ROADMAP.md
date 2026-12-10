@@ -362,6 +362,22 @@ AppImage など）、署名、アップデーターまで持っていて、作�
 **完了条件**: `init --template wails` で作ったプロジェクトで、Node.js なしに `wails3 dev` と `wails3 build`
 （`CGO_ENABLED=0`）が通り、macOS の .app と Windows の exe ができる。
 
+**状態**: 完了（2026-12-11）。
+
+- `init --template wails`: `main.go`、`greetservice.go`、`wails.yaml`、`frontend/`（React + TypeScript）を書き出し、
+  `go get github.com/wailsapp/wails/v3@latest` と `go get -tool .../cmd/wails3` のあと `go mod tidy` し、
+  `wails3 generate bindings` でバインディングを作ってから `frontend/` に npm パッケージを入れる。
+  `@wailsio/runtime` の版は、入った Wails の版にそろえて package.json に書く。
+- 型付きイベント: `bindings/` に生成されたイベント型のモジュールがあれば、esbuild のプラグインで
+  `@wailsio/runtime` から読み込ませる（Wails の Vite プラグインと同じ）。
+- `examples/desktop`: このテンプレートで作ったアプリ。CI で Node.js を PATH から外し、`CGO_ENABLED=0` で
+  Linux、Windows、macOS 向けにビルドする。
+- 確かめたこと（macOS）: `wails3 dev` でウィンドウが開き、ページと Go の編集で再読み込みと再起動が起きる。
+  `CGO_ENABLED=0` で作った .app が起動する。Wails のサーバーモード（`-tags server`）でブラウザから開き、
+  Go のメソッド呼び出しとイベントが動く。Windows の exe と Linux のバイナリはビルドだけ確かめ、
+  実行はしていない。
+- 未着手: テンプレートでの E2E テスト（サーバーモードで `e2e` パッケージを使えそう）。
+
 ### 後続フェーズ（IDEA の範囲）
 
 Phase 6 までの CLI 体系の上に追加する。

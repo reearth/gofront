@@ -92,6 +92,36 @@ func TestWriteFullstack(t *testing.T) {
 	}
 }
 
+func TestWriteWails(t *testing.T) {
+	dir := t.TempDir()
+	files, _, err := Write(dir, "wails", Vars{Name: "my-app", Binary: "myapp", ImportPath: "example.com/myapp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"main.go", "greetservice.go", "wails.yaml", ".gitignore", "frontend/package.json", "frontend/dist/.gitignore", "frontend/src/App.tsx"} {
+		if !slices.Contains(files, want) {
+			t.Errorf("%s not written (files: %v)", want, files)
+		}
+	}
+	for _, f := range files {
+		b, _ := os.ReadFile(filepath.Join(dir, f))
+		if strings.Contains(string(b), "{{name}}") || strings.Contains(string(b), "{{binary}}") || strings.Contains(string(b), "{{importpath}}") {
+			t.Errorf("%s has a placeholder left", f)
+		}
+		if strings.HasSuffix(f, ".go") {
+			if formatted, err := format.Source(b); err != nil || string(formatted) != string(b) {
+				t.Errorf("%s is not gofmt-ed (%v)", f, err)
+			}
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "frontend", "src", "App.tsx")); !strings.Contains(string(b), `"../bindings/example.com/myapp"`) {
+		t.Errorf("App.tsx:\n%s", b)
+	}
+	if info := InfoOf("wails"); info.Frontend != "frontend" || len(info.Next) == 0 {
+		t.Errorf("InfoOf = %+v", info)
+	}
+}
+
 func TestPackageName(t *testing.T) {
 	for in, want := range map[string]string{
 		"my-app":    "my-app",
