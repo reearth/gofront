@@ -12,6 +12,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2
+        with:
+          egress-policy: audit
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v7.1.0
         with:
@@ -29,6 +33,10 @@ jobs:
       run:
         working-directory: examples/fullstack
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2
+        with:
+          egress-policy: audit
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v7.1.0
         with:
@@ -63,6 +71,10 @@ jobs:
       run:
         working-directory: examples/edge
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2
+        with:
+          egress-policy: audit
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v7.1.0
         with:
@@ -107,6 +119,10 @@ jobs:
       run:
         working-directory: examples/desktop
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2
+        with:
+          egress-policy: audit
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v7.1.0
         with:
